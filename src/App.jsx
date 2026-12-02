@@ -15,6 +15,7 @@ import {
   Shield
 } from 'lucide-react';
 import { getCurrentUser, logoutUser } from './db';
+import { hasPermission } from './utils/permissionUtils';
 import CreateEvent from './pages/CreateEvent';
 import EventList from './pages/EventList';
 import EventDashboard from './pages/EventDashboard';
@@ -28,7 +29,7 @@ import TrainingAnalytics from './pages/TrainingAnalytics';
 import CertificateGenerator from './pages/CertificateGenerator';
 import Login from './pages/Login';
 
-const ProtectedRoute = ({ children, allowedRoles }) => {
+const ProtectedRoute = ({ children, allowedRoles, requiredPermission }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const location = useLocation();
@@ -48,8 +49,12 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
-  if (allowedRoles && !allowedRoles.some(r => user.multi_roles?.some(ur => ur.toLowerCase() === r.toLowerCase()))) {
-    return <Navigate to="/" replace />;
+  if (requiredPermission) {
+    if (!hasPermission(user, requiredPermission.module, requiredPermission.action || 'read')) {
+      return <Navigate to="/events" replace />;
+    }
+  } else if (allowedRoles && !allowedRoles.some(r => user.multi_roles?.some(ur => ur.toLowerCase() === r.toLowerCase()))) {
+    return <Navigate to="/events" replace />;
   }
 
   return children;
@@ -99,15 +104,11 @@ function AppNavigation() {
     navigate('/login');
   };
 
-  const isAdminOrSysAdmin = user?.multi_roles?.some(r => 
-    r.toLowerCase() === 'admin' || r.toLowerCase() === 'system administrator'
-  );
-  const isSysAdmin = user?.multi_roles?.some(r => 
-    r.toLowerCase() === 'system administrator'
-  );
-  const canViewAnalytics = user?.multi_roles?.some(r => 
-    ['admin', 'system administrator', 'instructor'].includes(r.toLowerCase())
-  );
+  const canCreateEvent = hasPermission(user, 'events', 'write');
+  const canViewAnalytics = hasPermission(user, 'analytics', 'read');
+  const canViewUsers = hasPermission(user, 'users', 'read');
+  const canViewRoles = hasPermission(user, 'roles', 'read');
+  const canViewDepartments = hasPermission(user, 'departments', 'read');
 
   return (
     <>
@@ -121,7 +122,7 @@ function AppNavigation() {
           <>
             {/* Desktop Navigation */}
             <div className="nav-desktop">
-              {isAdminOrSysAdmin && (
+              {canCreateEvent && (
                 <Link to="/" className="btn btn-primary" style={{ padding: '0.55rem 1.1rem' }}>
                   <PlusCircle size={16} /> Create Event
                 </Link>
@@ -134,17 +135,17 @@ function AppNavigation() {
                   Training Analytics
                 </Link>
               )}
-              {isAdminOrSysAdmin && (
+              {canViewUsers && (
                 <Link to="/users" className={`btn ${location.pathname === '/users' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.55rem 1.1rem' }}>
                   Manage Users
                 </Link>
               )}
-              {isSysAdmin && (
+              {canViewRoles && (
                 <Link to="/roles" className={`btn ${location.pathname === '/roles' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.55rem 1.1rem' }}>
                   Roles
                 </Link>
               )}
-              {isSysAdmin && (
+              {canViewDepartments && (
                 <Link to="/departments" className={`btn ${location.pathname === '/departments' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.55rem 1.1rem' }}>
                   Departments
                 </Link>
@@ -215,7 +216,7 @@ function AppNavigation() {
 
             {/* Mobile Navigation Links */}
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
-              {isAdminOrSysAdmin && (
+              {canCreateEvent && (
                 <Link 
                   to="/" 
                   className={`mobile-nav-link mobile-nav-link-primary ${location.pathname === '/' ? 'active' : ''}`}
@@ -246,7 +247,7 @@ function AppNavigation() {
                 </Link>
               )}
 
-              {isAdminOrSysAdmin && (
+              {canViewUsers && (
                 <Link 
                   to="/users" 
                   className={`mobile-nav-link ${location.pathname === '/users' ? 'active' : ''}`}
@@ -257,7 +258,7 @@ function AppNavigation() {
                 </Link>
               )}
 
-              {isSysAdmin && (
+              {canViewRoles && (
                 <Link 
                   to="/roles" 
                   className={`mobile-nav-link ${location.pathname === '/roles' ? 'active' : ''}`}
@@ -268,7 +269,7 @@ function AppNavigation() {
                 </Link>
               )}
 
-              {isSysAdmin && (
+              {canViewDepartments && (
                 <Link 
                   to="/departments" 
                   className={`mobile-nav-link ${location.pathname === '/departments' ? 'active' : ''}`}
@@ -317,7 +318,7 @@ function App() {
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/" element={
-              <ProtectedRoute allowedRoles={['Admin', 'System Administrator']}>
+              <ProtectedRoute requiredPermission={{ module: 'events', action: 'write' }}>
                 <CreateEvent />
               </ProtectedRoute>
             } />
@@ -327,22 +328,22 @@ function App() {
               </ProtectedRoute>
             } />
             <Route path="/analytics" element={
-              <ProtectedRoute allowedRoles={['Admin', 'System Administrator', 'Instructor']}>
+              <ProtectedRoute requiredPermission={{ module: 'analytics', action: 'read' }}>
                 <TrainingAnalytics />
               </ProtectedRoute>
             } />
             <Route path="/users" element={
-              <ProtectedRoute allowedRoles={['Admin', 'System Administrator']}>
+              <ProtectedRoute requiredPermission={{ module: 'users', action: 'read' }}>
                 <UserManagement />
               </ProtectedRoute>
             } />
             <Route path="/roles" element={
-              <ProtectedRoute allowedRoles={['System Administrator']}>
+              <ProtectedRoute requiredPermission={{ module: 'roles', action: 'read' }}>
                 <RoleManagement />
               </ProtectedRoute>
             } />
             <Route path="/departments" element={
-              <ProtectedRoute allowedRoles={['System Administrator']}>
+              <ProtectedRoute requiredPermission={{ module: 'departments', action: 'read' }}>
                 <ManageDepartments />
               </ProtectedRoute>
             } />
@@ -357,7 +358,7 @@ function App() {
               </ProtectedRoute>
             } />
             <Route path="/certificates/:eventId" element={
-              <ProtectedRoute allowedRoles={['Admin', 'System Administrator', 'Instructor']}>
+              <ProtectedRoute requiredPermission={{ module: 'certificates', action: 'read' }}>
                 <CertificateGenerator />
               </ProtectedRoute>
             } />

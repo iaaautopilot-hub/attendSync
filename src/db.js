@@ -1,6 +1,7 @@
 import { supabase } from './lib/supabase';
 import bcrypt from 'bcryptjs';
 import { logSystemEvent } from './utils/systemLogger';
+import { normalizeRolePermissions, computeEffectivePermissions } from './utils/permissionUtils';
 
 const AUTH_KEY = 'attendance_app_user';
 
@@ -36,10 +37,10 @@ export const invalidateRolesCache = () => {
 export const CORE_SYSTEM_ROLES = ['System Administrator', 'Admin', 'Instructor', 'Chairman'];
 
 const DEFAULT_ROLES_FALLBACK = [
-  { id: ROLE_MAP['system administrator'], role_name: 'System Administrator', role_description: 'Full system control, roles, departments, users, events, and certificates.' },
-  { id: ROLE_MAP['admin'], role_name: 'Admin', role_description: 'Departmental event scheduling, user management, analytics, and certificates.' },
-  { id: ROLE_MAP['instructor'], role_name: 'Instructor', role_description: 'Conducts training sessions, activates attendance, views analytics, and issues certificates.' },
-  { id: ROLE_MAP['chairman'], role_name: 'Chairman', role_description: 'Leads meetings, activates attendance sessions, and verifies attendee lists.' }
+  { id: ROLE_MAP['system administrator'], role_name: 'System Administrator', role_description: 'Full system control, roles, departments, users, events, and certificates.', permissions: normalizeRolePermissions('System Administrator') },
+  { id: ROLE_MAP['admin'], role_name: 'Admin', role_description: 'Departmental event scheduling, user management, analytics, and certificates.', permissions: normalizeRolePermissions('Admin') },
+  { id: ROLE_MAP['instructor'], role_name: 'Instructor', role_description: 'Conducts training sessions, activates attendance, views analytics, and issues certificates.', permissions: normalizeRolePermissions('Instructor') },
+  { id: ROLE_MAP['chairman'], role_name: 'Chairman', role_description: 'Leads meetings, activates attendance sessions, and verifies attendee lists.', permissions: normalizeRolePermissions('Chairman') }
 ];
 
 const formatRoleDisplayName = (name = '') => {
@@ -67,11 +68,15 @@ export const getAllRoles = async (forceRefresh = false) => {
     return cachedRoles || DEFAULT_ROLES_FALLBACK;
   }
 
-  cachedRoles = data.map(r => ({
-    ...r,
-    role_name: formatRoleDisplayName(r.role_name),
-    raw_role_name: r.role_name
-  }));
+  cachedRoles = data.map(r => {
+    const displayName = formatRoleDisplayName(r.role_name);
+    return {
+      ...r,
+      role_name: displayName,
+      raw_role_name: r.role_name,
+      permissions: normalizeRolePermissions(displayName, r.permissions)
+    };
+  });
   lastRolesFetchTime = now;
   return cachedRoles;
 };
@@ -86,13 +91,15 @@ const resolveRoleIdDynamic = async (roleName) => {
   return matched?.id || allRoles[0]?.id || ROLE_MAP['chairman'];
 };
 
-export const addRole = async ({ role_name, role_description = '' }) => {
+export const addRole = async ({ role_name, role_description = '', permissions = null }) => {
   const cleanName = role_name?.trim();
   if (!cleanName) return { data: null, error: { message: 'Role name is required.' } };
 
+  const normalizedPerms = normalizeRolePermissions(cleanName, permissions);
+
   const { data, error } = await supabase
     .from('roles')
-    .insert([{ role_name: cleanName, role_description: role_description.trim() }])
+    .insert([{ role_name: cleanName, role_description: role_description.trim(), permissions: normalizedPerms }])
     .select()
     .maybeSingle();
 
@@ -102,6 +109,7 @@ export const addRole = async ({ role_name, role_description = '' }) => {
   }
 
   invalidateRolesCache();
+  cachedCurrentUser = null;
   logSystemEvent({
     level: 'INFO',
     action: 'ROLE_CREATED',
@@ -110,13 +118,21 @@ export const addRole = async ({ role_name, role_description = '' }) => {
   return { data, error: null };
 };
 
-export const updateRole = async (id, { role_name, role_description = '' }, previousRoleName = null) => {
+export const updateRole = async (id, { role_name, role_description = '', permissions = null }, previousRoleName = null) => {
   const cleanName = role_name?.trim();
   if (!cleanName) return { data: null, error: { message: 'Role name is required.' } };
 
+  const updatePayload = {
+    role_name: cleanName,
+    role_description: role_description.trim()
+  };
+  if (permissions) {
+    updatePayload.permissions = normalizeRolePermissions(cleanName, permissions);
+  }
+
   const { data, error } = await supabase
     .from('roles')
-    .update({ role_name: cleanName, role_description: role_description.trim() })
+    .update(updatePayload)
     .eq('id', id)
     .select()
     .maybeSingle();
@@ -142,10 +158,36 @@ export const updateRole = async (id, { role_name, role_description = '' }, previ
   }
 
   invalidateRolesCache();
+  cachedCurrentUser = null;
   logSystemEvent({
     level: 'INFO',
     action: 'ROLE_UPDATED',
     details: `Updated role "${cleanName}"`
+  });
+  return { data, error: null };
+};
+
+export const updateRolePermissions = async (id, roleName, permissions) => {
+  const normalizedPerms = normalizeRolePermissions(roleName, permissions);
+
+  const { data, error } = await supabase
+    .from('roles')
+    .update({ permissions: normalizedPerms })
+    .eq('id', id)
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    console.error('Error updating role permissions:', error);
+    return { data: null, error };
+  }
+
+  invalidateRolesCache();
+  cachedCurrentUser = null;
+  logSystemEvent({
+    level: 'INFO',
+    action: 'ROLE_PERMISSIONS_UPDATED',
+    details: `Updated Read/Write/Delete permissions for role "${roleName}"`
   });
   return { data, error: null };
 };
@@ -364,14 +406,18 @@ export const getCurrentUser = async (forceRefresh = false) => {
   }
 
   const legacyRole = user.roles?.role_name || ROLE_ID_MAP[user.role_id] || 'Admin';
+  const resolvedMultiRoles = user.multi_roles && user.multi_roles.length > 0 ? user.multi_roles : [legacyRole];
+  const allRoles = await getAllRoles();
+  const effectivePermissions = computeEffectivePermissions(resolvedMultiRoles, allRoles);
 
   cachedCurrentUser = {
     ...user,
     id: user.staff_id,
     name: user.full_name,
     staff_id: user.staff_id,
-    multi_roles: user.multi_roles && user.multi_roles.length > 0 ? user.multi_roles : [legacyRole],
-    role: (user.multi_roles && user.multi_roles.length > 0) ? user.multi_roles[0] : legacyRole,
+    multi_roles: resolvedMultiRoles,
+    role: resolvedMultiRoles[0],
+    permissions: effectivePermissions,
     token: session.access_token
   };
   lastUserFetchTime = now;

@@ -31,6 +31,7 @@ import {
   DEFAULT_CERTIFICATE_SETTINGS
 } from '../db';
 import { parseEventTime } from '../utils/timeUtils';
+import { hasPermission } from '../utils/permissionUtils';
 import {
   buildCertificatePreviewUrl,
   downloadSingleCertificatePdf,
@@ -209,13 +210,10 @@ const CertificateGenerator = () => {
     return map;
   }, [participants, issuedMap, nextSeq, certYear]);
 
-  // Role permissions
-  const isSuperAdmin = currentUser?.multi_roles?.some(r => r.toLowerCase() === 'system administrator');
-  const isAdmin = currentUser?.multi_roles?.some(r => r.toLowerCase() === 'admin');
-  const isAssignedInstructor =
-    event?.leaders?.includes(currentUser?.name) || event?.leaders?.includes(currentUser?.full_name);
-  const canGenerate = isSuperAdmin || isAdmin || isAssignedInstructor;
-  const canEditSettings = isSuperAdmin || isAdmin || isAssignedInstructor;
+  // Role permissions (dynamic Read / Write from RoleManagement)
+  const canGenerate = hasPermission(currentUser, 'certificates', 'read');
+  const canWriteCertificates = hasPermission(currentUser, 'certificates', 'write');
+  const canEditSettings = canWriteCertificates;
 
   const activeSettings = allSettings[templateType] || DEFAULT_CERTIFICATE_SETTINGS[templateType];
 
@@ -821,29 +819,33 @@ const CertificateGenerator = () => {
           </div>
 
           <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
-            <button
-              onClick={handleBulkCombinedPdf}
-              disabled={selectedParticipants.length === 0 || !!busyAction}
-              className="btn btn-primary"
-              style={{ padding: '0.6rem 1.05rem', fontSize: '0.88rem' }}
-            >
-              <FileDown size={16} />
-              {busyAction === 'bulk-pdf'
-                ? 'Generating Combined PDF...'
-                : `Bulk Combined PDF (${selectedParticipants.length})`}
-            </button>
+            {canWriteCertificates && (
+              <>
+                <button
+                  onClick={handleBulkCombinedPdf}
+                  disabled={selectedParticipants.length === 0 || !!busyAction}
+                  className="btn btn-primary"
+                  style={{ padding: '0.6rem 1.05rem', fontSize: '0.88rem' }}
+                >
+                  <FileDown size={16} />
+                  {busyAction === 'bulk-pdf'
+                    ? 'Generating Combined PDF...'
+                    : `Bulk Combined PDF (${selectedParticipants.length})`}
+                </button>
 
-            <button
-              onClick={handleBulkZip}
-              disabled={selectedParticipants.length === 0 || !!busyAction}
-              className="btn btn-success"
-              style={{ padding: '0.6rem 1.05rem', fontSize: '0.88rem' }}
-            >
-              <FolderArchive size={16} />
-              {busyAction === 'bulk-zip'
-                ? 'Bundling ZIP...'
-                : `Bulk Individual ZIP (${selectedParticipants.length})`}
-            </button>
+                <button
+                  onClick={handleBulkZip}
+                  disabled={selectedParticipants.length === 0 || !!busyAction}
+                  className="btn btn-success"
+                  style={{ padding: '0.6rem 1.05rem', fontSize: '0.88rem' }}
+                >
+                  <FolderArchive size={16} />
+                  {busyAction === 'bulk-zip'
+                    ? 'Bundling ZIP...'
+                    : `Bulk Individual ZIP (${selectedParticipants.length})`}
+                </button>
+              </>
+            )}
           </div>
         </div>
 

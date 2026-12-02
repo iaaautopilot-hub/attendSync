@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { getAllUsers, addUser, deleteUser, updateUser, getCurrentUser, getAllDepartments, getAllRoles } from '../db';
+import { hasPermission } from '../utils/permissionUtils';
 import { UserPlus, Shield, Trash2, Users, Edit, Search, X } from 'lucide-react';
 import { Navigate } from 'react-router-dom';
 
@@ -49,7 +50,7 @@ const UserManagement = () => {
     const init = async () => {
       const u = await getCurrentUser();
       setCurrentUser(u);
-      if (u?.multi_roles?.some(r => ['system administrator', 'admin'].includes(r.toLowerCase()))) {
+      if (hasPermission(u, 'users', 'read')) {
         await loadData();
       } else {
         setLoading(false);
@@ -60,9 +61,12 @@ const UserManagement = () => {
 
   if (loading) return null;
 
-  if (!currentUser?.multi_roles?.some(r => ['system administrator', 'admin'].includes(r.toLowerCase()))) {
-    return <Navigate to="/" replace />;
+  if (!hasPermission(currentUser, 'users', 'read')) {
+    return <Navigate to="/events" replace />;
   }
+
+  const canWriteUsers = hasPermission(currentUser, 'users', 'write');
+  const canDeleteUsers = hasPermission(currentUser, 'users', 'delete');
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -168,9 +172,11 @@ const UserManagement = () => {
             <h3 style={{ margin: 0, fontSize: '1.4rem' }}>Registered Staff</h3>
             <span className="badge badge-purple" style={{ background: 'var(--aa-red)', color: 'white' }}>{filteredUsers.length} Total</span>
           </div>
-          <button onClick={openModal} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.65rem 1.25rem' }}>
-            <UserPlus size={18} /> Register New User
-          </button>
+          {canWriteUsers && (
+            <button onClick={openModal} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.65rem 1.25rem' }}>
+              <UserPlus size={18} /> Register New User
+            </button>
+          )}
         </div>
 
         {/* Search */}
@@ -221,15 +227,17 @@ const UserManagement = () => {
                   </td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
-                      <button 
-                        onClick={() => handleEditUser(user)} 
-                        className="btn btn-outline" 
-                        style={{ padding: '0.35rem 0.5rem', border: 'none', color: 'var(--text-secondary)', minHeight: '34px' }}
-                        title="Edit User"
-                      >
-                        <Edit size={16} />
-                      </button>
-                      {currentUser?.multi_roles?.some(r => r.toLowerCase() === 'system administrator') && (
+                      {canWriteUsers && (
+                        <button 
+                          onClick={() => handleEditUser(user)} 
+                          className="btn btn-outline" 
+                          style={{ padding: '0.35rem 0.5rem', border: 'none', color: 'var(--text-secondary)', minHeight: '34px' }}
+                          title="Edit User"
+                        >
+                          <Edit size={16} />
+                        </button>
+                      )}
+                      {canDeleteUsers && (
                         <button 
                           onClick={() => handleDeleteUser(user.staff_id)} 
                           className="btn btn-outline" 

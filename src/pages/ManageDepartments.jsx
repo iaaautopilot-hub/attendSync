@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { getAllDepartments, addDepartment, updateDepartment, deleteDepartment, getCurrentUser } from '../db';
+import { hasPermission } from '../utils/permissionUtils';
 import { Settings, Plus, Edit2, Trash2, X, Save } from 'lucide-react';
 
 const ManageDepartments = () => {
   const [departments, setDepartments] = useState([]);
+  const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
   
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -17,10 +19,14 @@ const ManageDepartments = () => {
 
   const fetchDepartments = async () => {
     setLoading(true);
-    const depts = await getAllDepartments();
+    const [depts, me] = await Promise.all([getAllDepartments(), getCurrentUser()]);
     setDepartments(depts);
+    setCurrentUser(me);
     setLoading(false);
   };
+
+  const canWriteDepts = hasPermission(currentUser, 'departments', 'write');
+  const canDeleteDepts = hasPermission(currentUser, 'departments', 'delete');
 
   useEffect(() => {
     fetchDepartments();
@@ -83,10 +89,12 @@ const ManageDepartments = () => {
             <p style={{ color: 'var(--text-secondary)', margin: '0.2rem 0 0 0', fontSize: '0.85rem' }}>Configure dynamic departments for the organization</p>
           </div>
         </div>
-        <button onClick={handleOpenAdd} className="btn btn-primary" style={{ padding: '0.65rem 1.25rem', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <Plus size={18} />
-          Add Department
-        </button>
+        {canWriteDepts && (
+          <button onClick={handleOpenAdd} className="btn btn-primary" style={{ padding: '0.65rem 1.25rem', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <Plus size={18} />
+            Add Department
+          </button>
+        )}
       </div>
 
       {/* Table Card */}
@@ -120,22 +128,26 @@ const ManageDepartments = () => {
                     </td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
-                        <button 
-                          onClick={() => handleOpenEdit(dept)}
-                          className="btn btn-outline" 
-                          style={{ padding: '0.35rem 0.5rem', border: 'none', minHeight: '34px' }}
-                          title="Edit"
-                        >
-                          <Edit2 size={16} />
-                        </button>
-                        <button 
-                          onClick={() => handleDelete(dept.id)}
-                          className="btn btn-outline" 
-                          style={{ padding: '0.35rem 0.5rem', color: '#F87171', border: 'none', minHeight: '34px' }}
-                          title="Delete"
-                        >
-                          <Trash2 size={16} />
-                        </button>
+                        {canWriteDepts && (
+                          <button 
+                            onClick={() => handleOpenEdit(dept)}
+                            className="btn btn-outline" 
+                            style={{ padding: '0.35rem 0.5rem', border: 'none', minHeight: '34px' }}
+                            title="Edit"
+                          >
+                            <Edit2 size={16} />
+                          </button>
+                        )}
+                        {canDeleteDepts && (
+                          <button 
+                            onClick={() => handleDelete(dept.id)}
+                            className="btn btn-outline" 
+                            style={{ padding: '0.35rem 0.5rem', color: '#F87171', border: 'none', minHeight: '34px' }}
+                            title="Delete"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

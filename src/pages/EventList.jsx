@@ -9,6 +9,7 @@ import { parseEventTime, calculateDurationHours, formatDurationDisplay, getActiv
 import { canAdminAccessDepartment, getAllowedDepartmentsForUser, canUserViewOrEditEvent, isFlightOperationIntegrated } from '../utils/departmentUtils';
 import { formatEventRecordNumber } from '../utils/recordUtils';
 import { getSystemLogs, clearSystemLogs, logSystemEvent } from '../utils/systemLogger';
+import { hasPermission } from '../utils/permissionUtils';
 
 const EventList = () => {
   const [events, setEvents] = useState([]);
@@ -585,7 +586,7 @@ const EventList = () => {
                         >
                           <Eye size={14} /> View
                         </Link>
-                        {user?.multi_roles?.some(r => ['admin', 'system administrator'].includes(r.toLowerCase())) && (
+                        {hasPermission(user, 'events', 'write') && (
                           <button 
                             onClick={(e) => openEditModal(e, event)} 
                             className="btn btn-outline" 
@@ -595,7 +596,7 @@ const EventList = () => {
                             <Edit size={15} />
                           </button>
                         )}
-                        {user?.multi_roles?.some(r => r.toLowerCase() === 'system administrator') && (
+                        {hasPermission(user, 'events', 'delete') && (
                           <button 
                             onClick={(e) => handleDelete(event.id, e)} 
                             className="btn btn-outline" 

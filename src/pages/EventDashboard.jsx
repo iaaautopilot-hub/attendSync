@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import { FileDown, Calendar, MapPin, Users, RefreshCw, ShieldCheck, ExternalLink, CheckCircle, Save, Lock, Clock, ShieldAlert, Award } from 'lucide-react';
 import { exportAttendancePDF } from '../utils/pdfExport';
 import { getActivationLockStatus } from '../utils/timeUtils';
+import { hasPermission } from '../utils/permissionUtils';
 
 const EventDashboard = () => {
   const { eventId } = useParams();
@@ -221,7 +222,10 @@ const EventDashboard = () => {
   const isSystemAdmin = currentUser?.multi_roles?.some(r => r.toLowerCase() === 'system administrator');
   const isAdmin = currentUser?.multi_roles?.some(r => r.toLowerCase() === 'admin');
   const canActivate = isSystemAdmin || isAssignedLeader;
-  const canGenerateCertificates = event.type === 'Training' && (isSystemAdmin || isAdmin || isAssignedLeader);
+  const canGenerateCertificates = event.type === 'Training' && (
+    hasPermission(currentUser, 'certificates', 'read') ||
+    hasPermission(currentUser, 'certificates', 'write')
+  );
 
   const lockStatus = getActivationLockStatus(event, 30, now);
   // Activation is locked for assigned instructors for Training sessions until 30 minutes before start time
