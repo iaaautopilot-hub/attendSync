@@ -12,7 +12,8 @@ import {
   Building2, 
   Key, 
   UserCheck,
-  Shield
+  Shield,
+  Award
 } from 'lucide-react';
 import { getCurrentUser, logoutUser } from './db';
 import { hasPermission } from './utils/permissionUtils';
@@ -27,6 +28,7 @@ import ManageDepartments from './pages/ManageDepartments';
 import ChangePassword from './pages/ChangePassword';
 import TrainingAnalytics from './pages/TrainingAnalytics';
 import CertificateGenerator from './pages/CertificateGenerator';
+import CertificateTracker from './pages/CertificateTracker';
 import Login from './pages/Login';
 
 const ProtectedRoute = ({ children, allowedRoles, requiredPermission }) => {
@@ -105,6 +107,7 @@ function AppNavigation() {
   };
 
   const canCreateEvent = hasPermission(user, 'events', 'write');
+  const canViewCertificates = hasPermission(user, 'certificates', 'read');
   const canViewAnalytics = hasPermission(user, 'analytics', 'read');
   const canViewUsers = hasPermission(user, 'users', 'read');
   const canViewRoles = hasPermission(user, 'roles', 'read');
@@ -130,6 +133,11 @@ function AppNavigation() {
               <Link to="/events" className={`btn ${location.pathname === '/events' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.55rem 1.1rem' }}>
                 All Events
               </Link>
+              {canViewCertificates && (
+                <Link to="/certificates" className={`btn ${location.pathname === '/certificates' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.55rem 1.1rem' }}>
+                  Certificates
+                </Link>
+              )}
               {canViewAnalytics && (
                 <Link to="/analytics" className={`btn ${location.pathname === '/analytics' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.55rem 1.1rem' }}>
                   Training Analytics
@@ -235,6 +243,17 @@ function AppNavigation() {
                 <Calendar size={18} />
                 <span>All Events</span>
               </Link>
+
+              {canViewCertificates && (
+                <Link 
+                  to="/certificates" 
+                  className={`mobile-nav-link ${location.pathname === '/certificates' ? 'active' : ''}`}
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  <Award size={18} />
+                  <span>Certificates</span>
+                </Link>
+              )}
 
               {canViewAnalytics && (
                 <Link 
@@ -355,6 +374,11 @@ function App() {
             <Route path="/dashboard/:eventId" element={
               <ProtectedRoute>
                 <EventDashboard />
+              </ProtectedRoute>
+            } />
+            <Route path="/certificates" element={
+              <ProtectedRoute requiredPermission={{ module: 'certificates', action: 'read' }}>
+                <CertificateTracker />
               </ProtectedRoute>
             } />
             <Route path="/certificates/:eventId" element={

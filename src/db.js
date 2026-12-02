@@ -1495,3 +1495,123 @@ export const issueCertificatesBatch = async ({
   return { data: savedRecords, error: null };
 };
 
+export const getCertificateTrackerData = async () => {
+  // 1. Fetch all Training events (exclude heavy leader_signature)
+  const { data: trainingEvents, error: evErr } = await supabase
+    .from('events')
+    .select('id, event_code, subject, event_date, event_time, department, training_type, venue, room, event_assignments(user_id, assigned_role, users(full_name, staff_id))')
+    .eq('event_type', 'Training')
+    .order('event_date', { ascending: false });
+
+  if (evErr) {
+    console.error('Error fetching training events for tracker:', evErr);
+    return { rows: [], events: [], error: evErr };
+  }
+
+  const eventIds = (trainingEvents || []).map(e => e.id);
+  if (eventIds.length === 0) {
+    return { rows: [], events: [], error: null };
+  }
+
+  // 2. Fetch attendance signatures (exclude heavy base64 signature_data) & issued certificates in parallel
+  const [sigRes, certRes] = await Promise.all([
+    supabase
+      .from('event_signatures')
+      .select('id, event_id, staff_id, participant_name, participant_rank, participant_hub, created_at')
+      .in('event_id', eventIds)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('training_certificates')
+      .select('id, event_id, staff_id, participant_name, template_type, certificate_no, training_title, training_status, duration_hours, date_passed, syllabus_content, evaluation_status, citation_text, issued_by_name, issued_at')
+      .in('event_id', eventIds)
+      .order('issued_at', { ascending: false })
+  ]);
+
+  if (sigRes.error) {
+    console.error('Error fetching signatures for tracker:', sigRes.error);
+  }
+  if (certRes.error) {
+    console.warn('Error fetching certificates for tracker:', certRes.error.message);
+  }
+
+  const eventMap = {};
+  const processedEvents = (trainingEvents || []).map(e => {
+    const obj = {
+      id: e.id,
+      event_code: e.event_code,
+      name: e.subject,
+      date: e.event_date,
+      time: e.event_time,
+      department: e.department || 'Flight Operation',
+      trainingType: e.training_type || 'Initial',
+      venue: e.venue,
+      room: e.room,
+      leaders: (e.event_assignments || []).map(a => a.users?.full_name).filter(Boolean),
+      attendedCount: 0,
+      issuedCount: 0,
+      pendingCount: 0
+    };
+    eventMap[e.id] = obj;
+    return obj;
+  });
+
+  // Index certificates by event_id + staff_id
+  const certsByKey = {};
+  (certRes.data || []).forEach(c => {
+    const key = `${c.event_id}__${c.staff_id}`;
+    if (!certsByKey[key]) certsByKey[key] = [];
+    certsByKey[key].push(c);
+  });
+
+  // Build unified participant x training tracker rows
+  const rows = [];
+  (sigRes.data || []).forEach(sig => {
+    const ev = eventMap[sig.event_id];
+    if (!ev) return;
+
+    const key = `${sig.event_id}__${sig.staff_id}`;
+    const certs = certsByKey[key] || [];
+    const hasCertificate = certs.length > 0;
+    const primaryCert = certs.find(c => c.template_type === 'training') || certs[0] || null;
+
+    ev.attendedCount += 1;
+    if (hasCertificate) {
+      ev.issuedCount += 1;
+    } else {
+      ev.pendingCount += 1;
+    }
+
+    rows.push({
+      id: sig.id,
+      eventId: sig.event_id,
+      eventName: ev.name,
+      eventDate: ev.date,
+      department: ev.department,
+      trainingType: ev.trainingType,
+      eventLeaders: ev.leaders,
+      staffId: sig.staff_id,
+      participantName: sig.participant_name || 'Unknown',
+      rank: sig.participant_rank || '',
+      hub: sig.participant_hub || '',
+      attendedAt: sig.created_at,
+      hasCertificate,
+      certificates: certs,
+      primaryCertificate: primaryCert
+    });
+  });
+
+  // Sort by event date descending, then pending first or name ascending
+  rows.sort((a, b) => {
+    const dateDiff = String(b.eventDate || '').localeCompare(String(a.eventDate || ''));
+    if (dateDiff !== 0) return dateDiff;
+    if (a.hasCertificate !== b.hasCertificate) return a.hasCertificate ? 1 : -1;
+    return String(a.participantName || '').localeCompare(String(b.participantName || ''));
+  });
+
+  return {
+    rows,
+    events: processedEvents,
+    error: certRes.error || sigRes.error || null
+  };
+};
+
