@@ -11,7 +11,8 @@ import {
   Users, 
   Building2, 
   Key, 
-  UserCheck 
+  UserCheck,
+  Shield
 } from 'lucide-react';
 import { getCurrentUser, logoutUser } from './db';
 import CreateEvent from './pages/CreateEvent';
@@ -20,6 +21,7 @@ import EventDashboard from './pages/EventDashboard';
 import QRDisplay from './pages/QRDisplay';
 import AttendanceForm from './pages/AttendanceForm';
 import UserManagement from './pages/UserManagement';
+import RoleManagement from './pages/RoleManagement';
 import ManageDepartments from './pages/ManageDepartments';
 import ChangePassword from './pages/ChangePassword';
 import TrainingAnalytics from './pages/TrainingAnalytics';
@@ -138,6 +140,11 @@ function AppNavigation() {
                 </Link>
               )}
               {isSysAdmin && (
+                <Link to="/roles" className={`btn ${location.pathname === '/roles' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.55rem 1.1rem' }}>
+                  Roles
+                </Link>
+              )}
+              {isSysAdmin && (
                 <Link to="/departments" className={`btn ${location.pathname === '/departments' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.55rem 1.1rem' }}>
                   Departments
                 </Link>
@@ -252,6 +259,17 @@ function AppNavigation() {
 
               {isSysAdmin && (
                 <Link 
+                  to="/roles" 
+                  className={`mobile-nav-link ${location.pathname === '/roles' ? 'active' : ''}`}
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  <Shield size={18} />
+                  <span>Manage Roles</span>
+                </Link>
+              )}
+
+              {isSysAdmin && (
+                <Link 
                   to="/departments" 
                   className={`mobile-nav-link ${location.pathname === '/departments' ? 'active' : ''}`}
                   onClick={() => setMobileMenuOpen(false)}
@@ -316,6 +334,11 @@ function App() {
             <Route path="/users" element={
               <ProtectedRoute allowedRoles={['Admin', 'System Administrator']}>
                 <UserManagement />
+              </ProtectedRoute>
+            } />
+            <Route path="/roles" element={
+              <ProtectedRoute allowedRoles={['System Administrator']}>
+                <RoleManagement />
               </ProtectedRoute>
             } />
             <Route path="/departments" element={

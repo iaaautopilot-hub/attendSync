@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { getAllUsers, addUser, deleteUser, updateUser, getCurrentUser, getAllDepartments } from '../db';
+import { getAllUsers, addUser, deleteUser, updateUser, getCurrentUser, getAllDepartments, getAllRoles } from '../db';
 import { UserPlus, Shield, Trash2, Users, Edit, Search, X } from 'lucide-react';
 import { Navigate } from 'react-router-dom';
 
@@ -27,16 +27,21 @@ const UserManagement = () => {
   };
   
   const [departments, setDepartments] = useState([]);
+  const [availableRoles, setAvailableRoles] = useState(['Chairman', 'Instructor', 'Admin', 'System Administrator']);
   const [formData, setFormData] = useState(initialFormState);
 
   const loadData = async () => {
     setLoading(true);
-    const [fetchedUsers, fetchedDepts] = await Promise.all([
+    const [fetchedUsers, fetchedDepts, fetchedRoles] = await Promise.all([
       getAllUsers(),
-      getAllDepartments()
+      getAllDepartments(),
+      getAllRoles()
     ]);
     setUsers(fetchedUsers);
     setDepartments(fetchedDepts);
+    if (fetchedRoles && fetchedRoles.length > 0) {
+      setAvailableRoles(fetchedRoles.map(r => r.role_name));
+    }
     setLoading(false);
   };
 
@@ -375,7 +380,7 @@ const UserManagement = () => {
                   <div className="form-group" style={{ margin: 0 }}>
                     <label style={{ fontSize: '0.75rem' }}>Select Assigned Roles</label>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '0.5rem' }}>
-                      {['Chairman', 'Instructor', 'Admin', 'System Administrator'].map(r => {
+                      {availableRoles.map(r => {
                         const isSelected = formData.multi_roles?.includes(r);
                         return (
                           <div

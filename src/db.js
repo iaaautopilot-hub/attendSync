@@ -22,6 +22,200 @@ const getRoleId = (roleName) => {
   return ROLE_MAP[roleName?.toLowerCase()] || null;
 };
 
+// --- ROLE MANAGEMENT ---
+
+let cachedRoles = null;
+let lastRolesFetchTime = 0;
+const ROLES_CACHE_TTL = 120000; // 2 minutes
+
+export const invalidateRolesCache = () => {
+  cachedRoles = null;
+  lastRolesFetchTime = 0;
+};
+
+export const CORE_SYSTEM_ROLES = ['System Administrator', 'Admin', 'Instructor', 'Chairman'];
+
+const DEFAULT_ROLES_FALLBACK = [
+  { id: ROLE_MAP['system administrator'], role_name: 'System Administrator', role_description: 'Full system control, roles, departments, users, events, and certificates.' },
+  { id: ROLE_MAP['admin'], role_name: 'Admin', role_description: 'Departmental event scheduling, user management, analytics, and certificates.' },
+  { id: ROLE_MAP['instructor'], role_name: 'Instructor', role_description: 'Conducts training sessions, activates attendance, views analytics, and issues certificates.' },
+  { id: ROLE_MAP['chairman'], role_name: 'Chairman', role_description: 'Leads meetings, activates attendance sessions, and verifies attendee lists.' }
+];
+
+const formatRoleDisplayName = (name = '') => {
+  const lower = name.trim().toLowerCase();
+  if (lower === 'system administrator') return 'System Administrator';
+  if (lower === 'admin') return 'Admin';
+  if (lower === 'instructor') return 'Instructor';
+  if (lower === 'chairman') return 'Chairman';
+  return name.trim();
+};
+
+export const getAllRoles = async (forceRefresh = false) => {
+  const now = Date.now();
+  if (!forceRefresh && cachedRoles && (now - lastRolesFetchTime) < ROLES_CACHE_TTL) {
+    return cachedRoles;
+  }
+
+  const { data, error } = await supabase
+    .from('roles')
+    .select('*')
+    .order('role_name');
+
+  if (error || !data || data.length === 0) {
+    if (error) console.error('Error fetching roles:', error);
+    return cachedRoles || DEFAULT_ROLES_FALLBACK;
+  }
+
+  cachedRoles = data.map(r => ({
+    ...r,
+    role_name: formatRoleDisplayName(r.role_name),
+    raw_role_name: r.role_name
+  }));
+  lastRolesFetchTime = now;
+  return cachedRoles;
+};
+
+const resolveRoleIdDynamic = async (roleName) => {
+  if (!roleName) return null;
+  const staticId = getRoleId(roleName);
+  if (staticId) return staticId;
+
+  const allRoles = await getAllRoles();
+  const matched = allRoles.find(r => r.role_name.toLowerCase() === roleName.trim().toLowerCase());
+  return matched?.id || allRoles[0]?.id || ROLE_MAP['chairman'];
+};
+
+export const addRole = async ({ role_name, role_description = '' }) => {
+  const cleanName = role_name?.trim();
+  if (!cleanName) return { data: null, error: { message: 'Role name is required.' } };
+
+  const { data, error } = await supabase
+    .from('roles')
+    .insert([{ role_name: cleanName, role_description: role_description.trim() }])
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    console.error('Error adding role:', error);
+    return { data: null, error };
+  }
+
+  invalidateRolesCache();
+  logSystemEvent({
+    level: 'INFO',
+    action: 'ROLE_CREATED',
+    details: `Created new role: ${cleanName}`
+  });
+  return { data, error: null };
+};
+
+export const updateRole = async (id, { role_name, role_description = '' }, previousRoleName = null) => {
+  const cleanName = role_name?.trim();
+  if (!cleanName) return { data: null, error: { message: 'Role name is required.' } };
+
+  const { data, error } = await supabase
+    .from('roles')
+    .update({ role_name: cleanName, role_description: role_description.trim() })
+    .eq('id', id)
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    console.error('Error updating role:', error);
+    return { data: null, error };
+  }
+
+  // If a custom role was renamed, sync users.multi_roles references
+  if (previousRoleName && previousRoleName.toLowerCase() !== cleanName.toLowerCase()) {
+    const allUsers = await getAllUsers(true);
+    const affected = allUsers.filter(u =>
+      (u.multi_roles || []).some(r => r.toLowerCase() === previousRoleName.toLowerCase())
+    );
+    for (const u of affected) {
+      const updatedRoles = (u.multi_roles || []).map(r =>
+        r.toLowerCase() === previousRoleName.toLowerCase() ? cleanName : r
+      );
+      await supabase.from('users').update({ multi_roles: updatedRoles }).eq('staff_id', u.staff_id);
+    }
+    if (affected.length > 0) invalidateUsersCache();
+  }
+
+  invalidateRolesCache();
+  logSystemEvent({
+    level: 'INFO',
+    action: 'ROLE_UPDATED',
+    details: `Updated role "${cleanName}"`
+  });
+  return { data, error: null };
+};
+
+export const deleteRole = async (id, roleName = '') => {
+  if (CORE_SYSTEM_ROLES.some(cr => cr.toLowerCase() === roleName.toLowerCase())) {
+    return { error: { message: `Core system role "${roleName}" cannot be deleted.` } };
+  }
+
+  const { error } = await supabase.from('roles').delete().eq('id', id);
+  if (error) {
+    console.error('Error deleting role:', error);
+    return { error };
+  }
+
+  // Clean up references in users.multi_roles
+  if (roleName) {
+    const allUsers = await getAllUsers(true);
+    const affected = allUsers.filter(u =>
+      (u.multi_roles || []).some(r => r.toLowerCase() === roleName.toLowerCase())
+    );
+    for (const u of affected) {
+      const remaining = (u.multi_roles || []).filter(r => r.toLowerCase() !== roleName.toLowerCase());
+      const nonDeptRemaining = remaining.filter(r => !r.startsWith('dept:'));
+      const finalRoles = nonDeptRemaining.length > 0 ? remaining : ['Chairman'];
+      const fallbackRoleId = await resolveRoleIdDynamic(finalRoles.find(r => !r.startsWith('dept:')) || 'Chairman');
+      await supabase
+        .from('users')
+        .update({ multi_roles: finalRoles, role_id: fallbackRoleId })
+        .eq('staff_id', u.staff_id);
+    }
+    if (affected.length > 0) invalidateUsersCache();
+  }
+
+  invalidateRolesCache();
+  logSystemEvent({
+    level: 'WARN',
+    action: 'ROLE_DELETED',
+    details: `Deleted custom role "${roleName || id}"`
+  });
+  return { error: null };
+};
+
+export const updateUserRoles = async (staffId, multiRoles) => {
+  const nonDeptRoles = (multiRoles || []).filter(r => !r.startsWith('dept:'));
+  if (nonDeptRoles.length === 0) {
+    return { data: null, error: { message: 'User must have at least one assigned role.' } };
+  }
+
+  const primaryRoleId = await resolveRoleIdDynamic(nonDeptRoles[0]);
+
+  const { data, error } = await supabase
+    .from('users')
+    .update({
+      multi_roles: multiRoles,
+      role_id: primaryRoleId
+    })
+    .eq('staff_id', staffId)
+    .select('staff_id, full_name, multi_roles, role_id')
+    .maybeSingle();
+
+  if (error) {
+    console.error('Error updating user roles:', error);
+    return { data: null, error };
+  }
+
+  invalidateUsersCache();
+  return { data, error: null };
+};
+
 // --- AUTH & USER MANAGEMENT ---
 
 let cachedAllUsers = null;
@@ -187,7 +381,8 @@ export const getCurrentUser = async (forceRefresh = false) => {
 
 export const addUser = async (userData) => {
   const rolesArr = userData.multi_roles || [userData.role];
-  const roleId = getRoleId(rolesArr[0]);
+  const primaryRoleName = rolesArr.find(r => !r.startsWith('dept:')) || rolesArr[0];
+  const roleId = await resolveRoleIdDynamic(primaryRoleName);
 
   // Hash password before saving
   const salt = bcrypt.genSaltSync(10);
@@ -218,7 +413,8 @@ export const addUser = async (userData) => {
 
 export const updateUser = async (userData) => {
   const rolesArr = userData.multi_roles || [userData.role];
-  const roleId = getRoleId(rolesArr[0]);
+  const primaryRoleName = rolesArr.find(r => !r.startsWith('dept:')) || rolesArr[0];
+  const roleId = await resolveRoleIdDynamic(primaryRoleName);
 
   if (!roleId) {
     console.error('Role not found for:', rolesArr);
