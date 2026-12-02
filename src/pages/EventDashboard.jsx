@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import { getEvent, getParticipants, getParticipantsCount, activateEvent, getCurrentUser, updateEventRemarks, updateUserLoa } from '../db';
 import QRCode from 'qrcode';
-import { FileDown, Calendar, MapPin, Users, RefreshCw, ShieldCheck, ExternalLink, CheckCircle, Save, Lock, Clock, ShieldAlert } from 'lucide-react';
+import { FileDown, Calendar, MapPin, Users, RefreshCw, ShieldCheck, ExternalLink, CheckCircle, Save, Lock, Clock, ShieldAlert, Award } from 'lucide-react';
 import { exportAttendancePDF } from '../utils/pdfExport';
 import { getActivationLockStatus } from '../utils/timeUtils';
 
 const EventDashboard = () => {
   const { eventId } = useParams();
+  const navigate = useNavigate();
   const [event, setEvent] = useState(null);
   const [participants, setParticipants] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
@@ -218,7 +219,9 @@ const EventDashboard = () => {
   const leaderLabel = event.type === 'Training' ? 'Instructors' : 'Chairmen';
   const isAssignedLeader = event?.leaders?.includes(currentUser?.name) || event?.leaders?.includes(currentUser?.full_name);
   const isSystemAdmin = currentUser?.multi_roles?.some(r => r.toLowerCase() === 'system administrator');
+  const isAdmin = currentUser?.multi_roles?.some(r => r.toLowerCase() === 'admin');
   const canActivate = isSystemAdmin || isAssignedLeader;
+  const canGenerateCertificates = event.type === 'Training' && (isSystemAdmin || isAdmin || isAssignedLeader);
 
   const lockStatus = getActivationLockStatus(event, 30, now);
   // Activation is locked for assigned instructors for Training sessions until 30 minutes before start time
@@ -652,7 +655,7 @@ const EventDashboard = () => {
             <h3 style={{ margin: 0, fontSize: '1.25rem' }}>Attendance List</h3>
             <span className="badge badge-blue">{participants.length} Scanned</span>
           </div>
-          <div style={{ display: 'flex', gap: '0.6rem' }}>
+          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
             <button onClick={() => loadData(true)} className="btn btn-outline" style={{ padding: '0.55rem 0.85rem' }} title="Refresh Data">
               <RefreshCw size={16} />
             </button>
@@ -660,6 +663,18 @@ const EventDashboard = () => {
               <FileDown size={16} />
               Export PDF
             </button>
+            {canGenerateCertificates && (
+              <button
+                onClick={() => navigate(`/certificates/${event.id}`)}
+                disabled={participants.length === 0}
+                className="btn btn-primary"
+                style={{ padding: '0.55rem 1rem' }}
+                title={participants.length === 0 ? 'Requires at least 1 attended participant' : 'Proceed to Certificate Generation'}
+              >
+                <Award size={16} />
+                Generate Certificates
+              </button>
+            )}
           </div>
         </div>
 

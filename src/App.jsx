@@ -23,6 +23,7 @@ import UserManagement from './pages/UserManagement';
 import ManageDepartments from './pages/ManageDepartments';
 import ChangePassword from './pages/ChangePassword';
 import TrainingAnalytics from './pages/TrainingAnalytics';
+import CertificateGenerator from './pages/CertificateGenerator';
 import Login from './pages/Login';
 
 const ProtectedRoute = ({ children, allowedRoles }) => {
@@ -330,6 +331,11 @@ function App() {
             <Route path="/dashboard/:eventId" element={
               <ProtectedRoute>
                 <EventDashboard />
+              </ProtectedRoute>
+            } />
+            <Route path="/certificates/:eventId" element={
+              <ProtectedRoute allowedRoles={['Admin', 'System Administrator', 'Instructor']}>
+                <CertificateGenerator />
               </ProtectedRoute>
             } />
             <Route path="/qr/:eventId" element={

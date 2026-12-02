@@ -962,3 +962,294 @@ export const getTrainingAnalytics = async (filters = {}) => {
   };
 };
 
+// --- CERTIFICATES & DYNAMIC TEMPLATE SETTINGS ---
+
+export const DEFAULT_CERTIFICATE_SETTINGS = {
+  training: {
+    template_type: 'training',
+    doc_code: 'IAA/FOP/F/026',
+    revision_text: 'REVISION 01/ JAN 2023',
+    company_name: 'PT INDONESIA AIRASIA',
+    primary_signatory_name: 'Capt. Akhmad Maulana Hendarto',
+    primary_signatory_title: 'Director of Flight Operations',
+    primary_signature_data: '',
+    primary_stamp_data: '',
+    show_primary_signature: true,
+    show_primary_stamp: true,
+    secondary_signatory_name: '',
+    secondary_signatory_title: '',
+    secondary_signature_data: '',
+    secondary_stamp_data: '',
+    show_secondary_signature: false,
+    show_secondary_stamp: false
+  },
+  appreciation: {
+    template_type: 'appreciation',
+    doc_code: 'IAA/FOP/O/024',
+    revision_text: 'REVISION 01/ FEB 2025',
+    company_name: 'PT INDONESIA AIRASIA',
+    primary_signatory_name: 'Capt. Akhmad Maulana Hendarto',
+    primary_signatory_title: 'Director of Flight Operations',
+    primary_signature_data: '',
+    primary_stamp_data: '',
+    show_primary_signature: true,
+    show_primary_stamp: true,
+    secondary_signatory_name: 'Capt. Bram Dirgantara Putra',
+    secondary_signatory_title: 'Chief Pilot Operations',
+    secondary_signature_data: '',
+    secondary_stamp_data: '',
+    show_secondary_signature: true,
+    show_secondary_stamp: true
+  }
+};
+
+export const formatCertificateNumber = (year, seq) => {
+  const safeYear = year || new Date().getFullYear();
+  const safeSeq = Math.max(1, parseInt(seq, 10) || 1);
+  return `IAA/FOP/CERT/${safeYear}/${String(safeSeq).padStart(4, '0')}`;
+};
+
+export const getCertificateSettings = async () => {
+  const merged = {
+    training: { ...DEFAULT_CERTIFICATE_SETTINGS.training },
+    appreciation: { ...DEFAULT_CERTIFICATE_SETTINGS.appreciation }
+  };
+
+  try {
+    const { data, error } = await supabase
+      .from('certificate_settings')
+      .select('*');
+
+    if (error) {
+      console.warn('Could not load certificate_settings (table may not be created yet):', error.message);
+      return { data: merged, tableMissing: true, error };
+    }
+
+    (data || []).forEach(row => {
+      if (row.template_type && merged[row.template_type]) {
+        merged[row.template_type] = {
+          ...merged[row.template_type],
+          ...row
+        };
+      }
+    });
+
+    return { data: merged, tableMissing: false, error: null };
+  } catch (err) {
+    console.error('Error fetching certificate settings:', err);
+    return { data: merged, tableMissing: true, error: err };
+  }
+};
+
+export const saveCertificateSetting = async (templateType, settings, updatedBy = null) => {
+  const payload = {
+    template_type: templateType,
+    doc_code: settings.doc_code,
+    revision_text: settings.revision_text,
+    company_name: settings.company_name || 'PT INDONESIA AIRASIA',
+    primary_signatory_name: settings.primary_signatory_name,
+    primary_signatory_title: settings.primary_signatory_title,
+    primary_signature_data: settings.primary_signature_data || null,
+    primary_stamp_data: settings.primary_stamp_data || null,
+    show_primary_signature: settings.show_primary_signature !== false,
+    show_primary_stamp: settings.show_primary_stamp !== false,
+    secondary_signatory_name: settings.secondary_signatory_name || null,
+    secondary_signatory_title: settings.secondary_signatory_title || null,
+    secondary_signature_data: settings.secondary_signature_data || null,
+    secondary_stamp_data: settings.secondary_stamp_data || null,
+    show_secondary_signature: !!settings.show_secondary_signature,
+    show_secondary_stamp: !!settings.show_secondary_stamp,
+    updated_by: updatedBy,
+    updated_at: new Date().toISOString()
+  };
+
+  const { data, error } = await supabase
+    .from('certificate_settings')
+    .upsert(payload, { onConflict: 'template_type' })
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    console.error('Error saving certificate setting:', error);
+    return { data: null, error };
+  }
+
+  logSystemEvent({
+    level: 'INFO',
+    action: 'CERTIFICATE_SETTINGS_UPDATED',
+    details: `Updated certificate template settings for "${templateType}"`
+  });
+
+  return { data, error: null };
+};
+
+export const getCertificatesByEvent = async (eventId) => {
+  if (!eventId) return { data: [], tableMissing: false, error: null };
+
+  const { data, error } = await supabase
+    .from('training_certificates')
+    .select('*')
+    .eq('event_id', eventId)
+    .order('certificate_seq', { ascending: true });
+
+  if (error) {
+    console.warn('Error fetching certificates for event:', error.message);
+    return { data: [], tableMissing: true, error };
+  }
+
+  return { data: data || [], tableMissing: false, error: null };
+};
+
+export const getNextCertificateSequence = async (year) => {
+  const targetYear = year || new Date().getFullYear();
+
+  // Prefer atomic RPC if available
+  const { data: rpcData, error: rpcError } = await supabase.rpc('get_next_certificate_seq', {
+    p_year: targetYear
+  });
+
+  if (!rpcError && typeof rpcData === 'number' && rpcData > 0) {
+    return rpcData;
+  }
+
+  // Fallback direct query
+  const { data, error } = await supabase
+    .from('training_certificates')
+    .select('certificate_seq')
+    .eq('certificate_year', targetYear)
+    .order('certificate_seq', { ascending: false })
+    .limit(1);
+
+  if (error) {
+    console.warn('Fallback sequence query failed:', error.message);
+    return 1;
+  }
+
+  const maxSeq = data && data.length > 0 ? Number(data[0].certificate_seq || 0) : 0;
+  return maxSeq + 1;
+};
+
+export const issueCertificatesBatch = async ({
+  eventId,
+  templateType,
+  year,
+  participants,
+  config,
+  issuedByUser
+}) => {
+  const certYear = year || new Date().getFullYear();
+
+  // Fetch existing certificates for this event & template so we preserve already-issued numbers
+  const { data: existingList, error: fetchErr } = await supabase
+    .from('training_certificates')
+    .select('*')
+    .eq('event_id', eventId)
+    .eq('template_type', templateType);
+
+  if (fetchErr) {
+    return { data: [], error: fetchErr };
+  }
+
+  const existingByStaff = {};
+  (existingList || []).forEach(c => {
+    existingByStaff[c.staff_id] = c;
+  });
+
+  let nextSeq = await getNextCertificateSequence(certYear);
+  const savedRecords = [];
+  const nowIso = new Date().toISOString();
+
+  for (const p of participants) {
+    const existing = existingByStaff[p.staffId];
+
+    if (existing) {
+      // Update metadata while preserving existing certificate number & sequence
+      const updatePayload = {
+        participant_name: p.name,
+        training_title: config.trainingTitle || null,
+        training_status: config.trainingStatus || null,
+        duration_hours: Number(config.durationHours) || 0,
+        date_passed: config.datePassed || null,
+        syllabus_content: config.syllabusContent || null,
+        evaluation_status: p.evaluationStatus || 'Pass',
+        citation_text: config.citationText || null,
+        issued_by: issuedByUser?.staff_id || null,
+        issued_by_name: issuedByUser?.name || issuedByUser?.full_name || null,
+        updated_at: nowIso
+      };
+
+      const { data: updated, error: updErr } = await supabase
+        .from('training_certificates')
+        .update(updatePayload)
+        .eq('id', existing.id)
+        .select()
+        .maybeSingle();
+
+      if (updErr) {
+        return { data: savedRecords, error: updErr };
+      }
+      savedRecords.push(updated || { ...existing, ...updatePayload });
+    } else {
+      // Insert new certificate with auto-incremented IAA/FOP/CERT/YEAR/xxxx
+      let inserted = null;
+      let attempts = 0;
+
+      while (!inserted && attempts < 5) {
+        attempts += 1;
+        const seqToUse = nextSeq;
+        const certNo = formatCertificateNumber(certYear, seqToUse);
+
+        const insertPayload = {
+          event_id: eventId,
+          participant_signature_id: p.id || null,
+          staff_id: p.staffId,
+          participant_name: p.name,
+          template_type: templateType,
+          certificate_year: certYear,
+          certificate_seq: seqToUse,
+          certificate_no: certNo,
+          training_title: config.trainingTitle || null,
+          training_status: config.trainingStatus || null,
+          duration_hours: Number(config.durationHours) || 0,
+          date_passed: config.datePassed || null,
+          syllabus_content: config.syllabusContent || null,
+          evaluation_status: p.evaluationStatus || 'Pass',
+          citation_text: config.citationText || null,
+          issued_by: issuedByUser?.staff_id || null,
+          issued_by_name: issuedByUser?.name || issuedByUser?.full_name || null,
+          issued_at: nowIso,
+          updated_at: nowIso
+        };
+
+        const { data: insData, error: insErr } = await supabase
+          .from('training_certificates')
+          .insert([insertPayload])
+          .select()
+          .maybeSingle();
+
+        if (!insErr && insData) {
+          inserted = insData;
+          nextSeq = seqToUse + 1;
+        } else if (insErr && insErr.code === '23505') {
+          // Concurrent sequence collision: refresh next sequence and retry
+          nextSeq = await getNextCertificateSequence(certYear);
+        } else {
+          return { data: savedRecords, error: insErr };
+        }
+      }
+
+      if (inserted) {
+        savedRecords.push(inserted);
+      }
+    }
+  }
+
+  logSystemEvent({
+    level: 'INFO',
+    action: 'CERTIFICATES_ISSUED',
+    details: `Issued ${savedRecords.length} ${templateType} certificate(s) for event ${eventId}`
+  });
+
+  return { data: savedRecords, error: null };
+};
+
