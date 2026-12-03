@@ -974,6 +974,7 @@ export const getParticipants = async (eventId) => {
     rank: s.participant_rank || '',
     hub: s.participant_hub || '',
     license: s.participant_license || '',
+    remarks: s.remarks || '',
     signature: s.signature_data,
     scannedAt: s.created_at
   }));
@@ -1044,6 +1045,48 @@ export const saveSignature = async (participantData) => {
   }
 
   return { data: result ? result[0] : null };
+};
+
+export const updateParticipantRecord = async (signatureId, updates) => {
+  if (!signatureId) {
+    return { data: null, error: { message: 'Missing participant record ID.' } };
+  }
+
+  const payload = {
+    participant_name: updates.name?.trim() || '',
+    staff_id: updates.staffId?.trim() || '',
+    participant_rank: updates.rank?.trim() || '',
+    participant_hub: updates.hub?.trim() || '',
+    participant_license: updates.license?.trim() || '',
+    remarks: updates.remarks?.trim() || ''
+  };
+
+  if (updates.scannedAt) {
+    const parsedDate = new Date(updates.scannedAt);
+    if (!isNaN(parsedDate.getTime())) {
+      payload.created_at = parsedDate.toISOString();
+    }
+  }
+
+  const { data, error } = await supabase
+    .from('event_signatures')
+    .update(payload)
+    .eq('id', signatureId)
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    console.error('Error updating participant record:', error);
+    return { data: null, error };
+  }
+
+  logSystemEvent({
+    level: 'INFO',
+    action: 'PARTICIPANT_RECORD_UPDATED',
+    details: `System Administrator updated participant record ${signatureId} (${payload.participant_name} / ${payload.staff_id})`
+  });
+
+  return { data, error: null };
 };
 
 // --- TRAINING ANALYTICS ---

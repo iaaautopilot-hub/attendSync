@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getEvent, getParticipants, getParticipantsCount, activateEvent, getCurrentUser, updateEventRemarks, updateUserLoa } from '../db';
+import { getEvent, getParticipants, getParticipantsCount, activateEvent, getCurrentUser, updateEventRemarks, updateUserLoa, updateParticipantRecord } from '../db';
 import QRCode from 'qrcode';
-import { FileDown, Calendar, MapPin, Users, RefreshCw, ShieldCheck, ExternalLink, CheckCircle, Save, Lock, Clock, ShieldAlert, Award } from 'lucide-react';
+import { FileDown, Calendar, MapPin, Users, RefreshCw, ShieldCheck, ExternalLink, CheckCircle, Save, Lock, Clock, ShieldAlert, Award, Edit2, X } from 'lucide-react';
 import { exportAttendancePDF } from '../utils/pdfExport';
 import { getActivationLockStatus } from '../utils/timeUtils';
 import { hasPermission } from '../utils/permissionUtils';
@@ -17,6 +17,17 @@ const EventDashboard = () => {
   const [trainingType, setTrainingType] = useState('Initial');
   const [loaOverrides, setLoaOverrides] = useState({});
   const [now, setNow] = useState(new Date());
+  const [editingParticipant, setEditingParticipant] = useState(null);
+  const [participantForm, setParticipantForm] = useState({
+    name: '',
+    staffId: '',
+    rank: '',
+    hub: '',
+    license: '',
+    scannedAt: '',
+    remarks: ''
+  });
+  const [savingParticipant, setSavingParticipant] = useState(false);
   const remarksInitialized = useRef(false);
   const participantsCountRef = useRef(-1);
   const activeEventRef = useRef(null);
@@ -202,6 +213,77 @@ const EventDashboard = () => {
     
     // Pass event.creator (whoever created the event), not the logged-in user
     await exportAttendancePDF(updatedEvent, participants, event.creator);
+  };
+
+  const toDateTimeLocalValue = (isoStr) => {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const openEditParticipantModal = (participant) => {
+    if (!isSystemAdmin) return;
+    setEditingParticipant(participant);
+    setParticipantForm({
+      name: participant.name || '',
+      staffId: participant.staffId || '',
+      rank: participant.rank || '',
+      hub: participant.hub || '',
+      license: participant.license || '',
+      scannedAt: toDateTimeLocalValue(participant.scannedAt),
+      remarks: participant.remarks || ''
+    });
+  };
+
+  const closeEditParticipantModal = () => {
+    setEditingParticipant(null);
+    setSavingParticipant(false);
+  };
+
+  const handleSaveParticipantRecord = async (e) => {
+    e.preventDefault();
+    if (!isSystemAdmin || !editingParticipant) return;
+    if (!participantForm.name.trim() || !participantForm.staffId.trim()) {
+      alert('Participant Name and Staff ID are required.');
+      return;
+    }
+
+    setSavingParticipant(true);
+    try {
+      const updatedIsoTime = participantForm.scannedAt
+        ? new Date(participantForm.scannedAt).toISOString()
+        : editingParticipant.scannedAt;
+
+      const { error } = await updateParticipantRecord(editingParticipant.id, {
+        ...participantForm,
+        scannedAt: updatedIsoTime
+      });
+      if (error) {
+        alert(`Failed to update participant record: ${error.message}`);
+      } else {
+        setParticipants(prev =>
+          prev.map(p =>
+            p.id === editingParticipant.id
+              ? {
+                  ...p,
+                  name: participantForm.name.trim(),
+                  staffId: participantForm.staffId.trim(),
+                  rank: participantForm.rank.trim(),
+                  hub: participantForm.hub.trim(),
+                  license: participantForm.license.trim(),
+                  scannedAt: updatedIsoTime,
+                  remarks: participantForm.remarks.trim()
+                }
+              : p
+          )
+        );
+        closeEditParticipantModal();
+      }
+    } finally {
+      setSavingParticipant(false);
+    }
   };
 
   if (!event) {
@@ -697,11 +779,14 @@ const EventDashboard = () => {
                     <th style={{ color: '#4B5563', borderBottom: '2px solid #E5E7EB', background: '#F9FAFB' }}>Lic/Fac No.</th>
                     <th style={{ color: '#4B5563', borderBottom: '2px solid #E5E7EB', background: '#F9FAFB' }}>Timestamp</th>
                     <th style={{ color: '#4B5563', borderBottom: '2px solid #E5E7EB', background: '#F9FAFB' }}>Signature</th>
+                    {isSystemAdmin && (
+                      <th style={{ color: '#4B5563', borderBottom: '2px solid #E5E7EB', background: '#F9FAFB', textAlign: 'right' }}>Actions</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
                   {participants.map((p, i) => (
-                    <tr key={i}>
+                    <tr key={p.id || i}>
                       <td style={{ borderBottom: '1px solid #E5E7EB', color: '#111827' }}>{i + 1}</td>
                       <td style={{ borderBottom: '1px solid #E5E7EB', color: '#111827', fontWeight: 600 }}>{p.name}</td>
                       <td style={{ borderBottom: '1px solid #E5E7EB', color: '#4B5563' }}>{p.staffId}</td>
@@ -723,6 +808,30 @@ const EventDashboard = () => {
                       <td style={{ borderBottom: '1px solid #E5E7EB', padding: '0.25rem 0.75rem' }}>
                         {p.signature && <img src={p.signature} alt="Signature" style={{ height: '36px', maxWidth: '90px' }} />}
                       </td>
+                      {isSystemAdmin && (
+                        <td style={{ borderBottom: '1px solid #E5E7EB', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => openEditParticipantModal(p)}
+                            style={{
+                              padding: '0.35rem 0.65rem',
+                              borderRadius: '8px',
+                              border: '1px solid #D1D5DB',
+                              background: '#FFFFFF',
+                              color: '#374151',
+                              fontSize: '0.78rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem'
+                            }}
+                            title="Edit Participant Record (System Administrator Only)"
+                          >
+                            <Edit2 size={13} /> Edit
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -735,6 +844,138 @@ const EventDashboard = () => {
           </div>
         </div>
       </div>
+
+      {/* Edit Participant Record Modal (System Administrator Only) */}
+      {isSystemAdmin && editingParticipant && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.75)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 1000,
+            padding: '1rem',
+            overflowY: 'auto'
+          }}
+          onClick={closeEditParticipantModal}
+        >
+          <div
+            className="glass-card"
+            style={{ width: '100%', maxWidth: '540px', padding: '1.6rem' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.2rem' }}>Edit Participant Record</h3>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                  System Administrator override for this event&apos;s attendance record
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeEditParticipantModal}
+                style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '0.25rem' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveParticipantRecord}>
+              <div className="grid grid-cols-2" style={{ gap: '0.85rem' }}>
+                <div className="form-group" style={{ gridColumn: 'span 2', marginBottom: 0 }}>
+                  <label>Full Name <span style={{ color: 'var(--aa-red)' }}>*</span></label>
+                  <input
+                    required
+                    type="text"
+                    className="form-control"
+                    value={participantForm.name}
+                    onChange={(e) => setParticipantForm(prev => ({ ...prev, name: e.target.value }))}
+                    placeholder="Participant full name"
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label>Staff ID <span style={{ color: 'var(--aa-red)' }}>*</span></label>
+                  <input
+                    required
+                    type="text"
+                    className="form-control"
+                    value={participantForm.staffId}
+                    onChange={(e) => setParticipantForm(prev => ({ ...prev, staffId: e.target.value }))}
+                    placeholder="e.g. 1003668"
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label>Rank</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={participantForm.rank}
+                    onChange={(e) => setParticipantForm(prev => ({ ...prev, rank: e.target.value }))}
+                    placeholder="e.g. CAPT, FO, SFA"
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label>HUB</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={participantForm.hub}
+                    onChange={(e) => setParticipantForm(prev => ({ ...prev, hub: e.target.value }))}
+                    placeholder="e.g. CGK, DPS, SUB"
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label>License / Fac No.</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={participantForm.license}
+                    onChange={(e) => setParticipantForm(prev => ({ ...prev, license: e.target.value }))}
+                    placeholder="License or LOA number"
+                  />
+                </div>
+
+                <div className="form-group" style={{ gridColumn: 'span 2', marginBottom: 0 }}>
+                  <label>Check-In Date &amp; Time</label>
+                  <input
+                    type="datetime-local"
+                    className="form-control"
+                    value={participantForm.scannedAt}
+                    onChange={(e) => setParticipantForm(prev => ({ ...prev, scannedAt: e.target.value }))}
+                  />
+                </div>
+
+                <div className="form-group" style={{ gridColumn: 'span 2', marginBottom: 0 }}>
+                  <label>Remarks</label>
+                  <textarea
+                    className="form-control"
+                    style={{ minHeight: '72px' }}
+                    value={participantForm.remarks}
+                    onChange={(e) => setParticipantForm(prev => ({ ...prev, remarks: e.target.value }))}
+                    placeholder="Optional participant remarks..."
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', marginTop: '1.35rem' }}>
+                <button type="button" onClick={closeEditParticipantModal} className="btn btn-outline">
+                  Cancel
+                </button>
+                <button type="submit" disabled={savingParticipant} className="btn btn-primary">
+                  <Save size={16} /> {savingParticipant ? 'Saving...' : 'Save Record'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
