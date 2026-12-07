@@ -28,7 +28,8 @@ import {
   getNextCertificateSequence,
   issueCertificatesBatch,
   formatCertificateNumber,
-  DEFAULT_CERTIFICATE_SETTINGS
+  DEFAULT_CERTIFICATE_SETTINGS,
+  getEventQuizGateForCertificates
 } from '../db';
 import { parseEventTime } from '../utils/timeUtils';
 import { hasPermission } from '../utils/permissionUtils';
@@ -69,6 +70,7 @@ const CertificateGenerator = () => {
   // Issued certificates from DB
   const [issuedCerts, setIssuedCerts] = useState([]);
   const [nextSeq, setNextSeq] = useState(1);
+  const [quizGate, setQuizGate] = useState({ quiz: null, attemptsByStaff: {} });
 
   // Certificate content form state
   const [trainingTitle, setTrainingTitle] = useState('');
@@ -102,12 +104,13 @@ const CertificateGenerator = () => {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [ev, parts, user, settingsRes, certsRes] = await Promise.all([
+      const [ev, parts, user, settingsRes, certsRes, gateRes] = await Promise.all([
         getEvent(eventId),
         getParticipants(eventId),
         getCurrentUser(),
         getCertificateSettings(),
-        getCertificatesByEvent(eventId)
+        getCertificatesByEvent(eventId),
+        getEventQuizGateForCertificates(eventId)
       ]);
 
       setEvent(ev);
@@ -116,6 +119,7 @@ const CertificateGenerator = () => {
       setAllSettings(settingsRes.data);
       setIssuedCerts(certsRes.data || []);
       setDbTableMissing(Boolean(settingsRes.tableMissing || certsRes.tableMissing));
+      setQuizGate({ quiz: gateRes.quiz || null, attemptsByStaff: gateRes.attemptsByStaff || {} });
 
       if (ev) {
         const parsedTime = parseEventTime(ev.time, ev.raw_remarks || ev.remarks || '');
@@ -146,15 +150,26 @@ const CertificateGenerator = () => {
         setNextSeq(seq);
       }
 
-      // Initialize selections & evaluation statuses
+      // Initialize selections & evaluation statuses (respecting Quiz Gate if required)
+      const quizReq = Boolean(gateRes.quiz?.is_required);
+      const overrides = gateRes.quiz?.participant_overrides || {};
       const selMap = {};
       const evalMap = {};
       (parts || []).forEach(p => {
-        selMap[p.staffId] = true;
+        const pAtts = gateRes.attemptsByStaff?.[p.staffId] || [];
+        const passedQuiz = pAtts.some(a => a.is_passed) || Boolean(overrides[p.staffId]?.bypassed);
+        selMap[p.staffId] = quizReq ? passedQuiz : true;
+
         const existingForP = (certsRes.data || []).find(
           c => c.staff_id === p.staffId && c.template_type === 'training'
         );
-        evalMap[p.staffId] = existingForP?.evaluation_status || 'Pass';
+        if (existingForP?.evaluation_status) {
+          evalMap[p.staffId] = existingForP.evaluation_status;
+        } else if (quizReq) {
+          evalMap[p.staffId] = passedQuiz ? 'Pass' : 'Failed';
+        } else {
+          evalMap[p.staffId] = 'Pass';
+        }
       });
       setSelectedStaffIds(selMap);
       setEvalStatuses(evalMap);
@@ -217,22 +232,42 @@ const CertificateGenerator = () => {
 
   const activeSettings = allSettings[templateType] || DEFAULT_CERTIFICATE_SETTINGS[templateType];
 
-  const selectedParticipants = useMemo(
-    () => participants.filter(p => selectedStaffIds[p.staffId]),
-    [participants, selectedStaffIds]
+  const isQuizRequired = Boolean(quizGate.quiz?.is_required);
+
+  const getParticipantQuizInfo = (staffId) => {
+    const ov = quizGate.quiz?.participant_overrides?.[staffId] || {};
+    const atts = quizGate.attemptsByStaff?.[staffId] || [];
+    const passedAtt = atts.find(a => a.is_passed);
+    const pendingAtt = atts.find(a => a.status === 'pending_review');
+    const latestAtt = atts.length > 0 ? atts[atts.length - 1] : null;
+    const isBypassed = Boolean(ov.bypassed);
+    const isEligible = !isQuizRequired || isBypassed || Boolean(passedAtt);
+    return { isBypassed, passedAtt, pendingAtt, latestAtt, attemptsCount: atts.length, isEligible };
+  };
+
+  const eligibleParticipants = useMemo(
+    () => participants.filter(p => getParticipantQuizInfo(p.staffId).isEligible),
+    [participants, quizGate]
   );
 
-  const allSelected = participants.length > 0 && selectedParticipants.length === participants.length;
+  const selectedParticipants = useMemo(
+    () => participants.filter(p => selectedStaffIds[p.staffId] && getParticipantQuizInfo(p.staffId).isEligible),
+    [participants, selectedStaffIds, quizGate]
+  );
+
+  const allSelected = eligibleParticipants.length > 0 && selectedParticipants.length === eligibleParticipants.length;
 
   const toggleSelectAll = () => {
     const next = {};
     participants.forEach(p => {
-      next[p.staffId] = !allSelected;
+      const { isEligible } = getParticipantQuizInfo(p.staffId);
+      next[p.staffId] = isEligible ? !allSelected : false;
     });
     setSelectedStaffIds(next);
   };
 
   const toggleSelectOne = (staffId) => {
+    if (!getParticipantQuizInfo(staffId).isEligible) return;
     setSelectedStaffIds(prev => ({ ...prev, [staffId]: !prev[staffId] }));
   };
 
@@ -800,6 +835,36 @@ const CertificateGenerator = () => {
 
       {/* Step 3: Participant Selection & Export */}
       <div className="glass-card">
+        {isQuizRequired && (
+          <div
+            style={{
+              background: 'rgba(59, 130, 246, 0.12)',
+              border: '1px solid rgba(59, 130, 246, 0.35)',
+              borderRadius: '12px',
+              padding: '0.85rem 1.05rem',
+              marginBottom: '1rem',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.65rem',
+              fontSize: '0.84rem',
+              color: '#BFDBFE'
+            }}
+          >
+            <div>
+              <strong>Quiz Gate Active:</strong> Only participants who <strong>Passed</strong> the quiz (or were <strong>Bypassed</strong> by an Instructor) can have certificates generated. ({eligibleParticipants.length} / {participants.length} eligible)
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate(`/quiz-manager/${event.id}`)}
+              className="btn btn-outline"
+              style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem', borderColor: 'rgba(147,197,253,0.45)', color: '#93C5FD' }}
+            >
+              Open Quiz Manager
+            </button>
+          </div>
+        )}
         <div
           style={{
             display: 'flex',
@@ -868,6 +933,9 @@ const CertificateGenerator = () => {
                     <th style={{ color: '#4B5563', borderBottom: '2px solid #E5E7EB', background: '#F9FAFB' }}>Staff ID</th>
                     <th style={{ color: '#4B5563', borderBottom: '2px solid #E5E7EB', background: '#F9FAFB' }}>Rank</th>
                     <th style={{ color: '#4B5563', borderBottom: '2px solid #E5E7EB', background: '#F9FAFB' }}>Certificate No</th>
+                    {isQuizRequired && (
+                      <th style={{ color: '#4B5563', borderBottom: '2px solid #E5E7EB', background: '#F9FAFB' }}>Quiz Result</th>
+                    )}
                     {templateType === 'training' && (
                       <th style={{ color: '#4B5563', borderBottom: '2px solid #E5E7EB', background: '#F9FAFB' }}>Evaluation</th>
                     )}
@@ -882,17 +950,19 @@ const CertificateGenerator = () => {
                     const issued = issuedMap[p.staffId];
                     const certNo = previewCertNoByStaff[p.staffId];
                     const evalVal = evalStatuses[p.staffId] || 'Pass';
-                    const isChecked = !!selectedStaffIds[p.staffId];
+                    const quizInfo = getParticipantQuizInfo(p.staffId);
+                    const isChecked = !!selectedStaffIds[p.staffId] && quizInfo.isEligible;
 
                     return (
-                      <tr key={p.id || p.staffId} style={{ background: isChecked ? '#FFFDFD' : '#F9FAFB' }}>
+                      <tr key={p.id || p.staffId} style={{ background: !quizInfo.isEligible ? '#F3F4F6' : (isChecked ? '#FFFDFD' : '#F9FAFB'), opacity: quizInfo.isEligible ? 1 : 0.72 }}>
                         <td style={{ textAlign: 'center', borderBottom: '1px solid #E5E7EB' }}>
                           <input
                             type="checkbox"
                             checked={isChecked}
+                            disabled={!quizInfo.isEligible}
                             onChange={() => toggleSelectOne(p.staffId)}
                             aria-label={`Select ${p.name}`}
-                            style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+                            style={{ width: '16px', height: '16px', cursor: quizInfo.isEligible ? 'pointer' : 'not-allowed' }}
                           />
                         </td>
                         <td style={{ borderBottom: '1px solid #E5E7EB', fontWeight: 600, color: '#111827' }}>{p.name}</td>
@@ -901,6 +971,29 @@ const CertificateGenerator = () => {
                         <td style={{ borderBottom: '1px solid #E5E7EB', fontFamily: 'monospace', fontSize: '0.84rem', color: issued ? '#047857' : '#6B7280' }}>
                           {certNo}
                         </td>
+                        {isQuizRequired && (
+                          <td style={{ borderBottom: '1px solid #E5E7EB', whiteSpace: 'nowrap', fontSize: '0.76rem' }}>
+                            {quizInfo.isBypassed ? (
+                              <span style={{ background: '#EEF2FF', color: '#4338CA', border: '1px solid #C7D2FE', padding: '0.18rem 0.5rem', borderRadius: '999px', fontWeight: 700 }}>
+                                Bypassed
+                              </span>
+                            ) : quizInfo.passedAtt ? (
+                              <span style={{ background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0', padding: '0.18rem 0.5rem', borderRadius: '999px', fontWeight: 700 }}>
+                                Pass ({quizInfo.passedAtt.total_score}/{quizInfo.passedAtt.max_points})
+                              </span>
+                            ) : quizInfo.pendingAtt ? (
+                              <span style={{ background: '#FFFBEB', color: '#B45309', border: '1px solid #FDE68A', padding: '0.18rem 0.5rem', borderRadius: '999px', fontWeight: 700 }}>
+                                Pending Grade
+                              </span>
+                            ) : quizInfo.latestAtt ? (
+                              <span style={{ background: '#FEF2F2', color: '#B91C1C', border: '1px solid #FECACA', padding: '0.18rem 0.5rem', borderRadius: '999px', fontWeight: 700 }}>
+                                Failed ({quizInfo.latestAtt.total_score}/{quizInfo.latestAtt.max_points})
+                              </span>
+                            ) : (
+                              <span style={{ color: '#6B7280' }}>Not Taken</span>
+                            )}
+                          </td>
+                        )}
                         {templateType === 'training' && (
                           <td style={{ borderBottom: '1px solid #E5E7EB' }}>
                             <div style={{ display: 'inline-flex', gap: '0.3rem' }}>
@@ -1000,20 +1093,21 @@ const CertificateGenerator = () => {
                             <button
                               type="button"
                               onClick={() => handleDownloadSingle(p)}
-                              disabled={!!busyAction}
+                              disabled={!!busyAction || !quizInfo.isEligible || !canWriteCertificates}
                               style={{
                                 padding: '0.35rem 0.7rem',
                                 borderRadius: '8px',
                                 border: 'none',
-                                background: '#E21629',
+                                background: (!quizInfo.isEligible || !canWriteCertificates) ? '#9CA3AF' : '#E21629',
                                 color: '#FFFFFF',
                                 fontSize: '0.78rem',
                                 fontWeight: 600,
-                                cursor: 'pointer',
+                                cursor: (!quizInfo.isEligible || !canWriteCertificates) ? 'not-allowed' : 'pointer',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '0.3rem'
                               }}
+                              title={!quizInfo.isEligible ? 'Participant must pass quiz (or be bypassed) first' : 'Issue & download PDF'}
                             >
                               <FileDown size={14} />
                               {busyAction === `single-${p.staffId}` ? 'Saving...' : 'PDF'}

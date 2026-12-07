@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getEvent, getParticipants, getParticipantsCount, activateEvent, getCurrentUser, updateEventRemarks, updateUserLoa, updateParticipantRecord } from '../db';
+import { getEvent, getParticipants, getParticipantsCount, activateEvent, getCurrentUser, updateEventRemarks, updateUserLoa, updateParticipantRecord, getEventQuizConfig, toggleEventQuizFlow } from '../db';
 import QRCode from 'qrcode';
-import { FileDown, Calendar, MapPin, Users, RefreshCw, ShieldCheck, ExternalLink, CheckCircle, Save, Lock, Clock, ShieldAlert, Award, Edit2, X } from 'lucide-react';
+import { FileDown, Calendar, MapPin, Users, RefreshCw, ShieldCheck, ExternalLink, CheckCircle, Save, Lock, Clock, ShieldAlert, Award, Edit2, X, ClipboardCheck } from 'lucide-react';
 import { exportAttendancePDF } from '../utils/pdfExport';
 import { getActivationLockStatus } from '../utils/timeUtils';
 import { hasPermission } from '../utils/permissionUtils';
@@ -28,6 +28,8 @@ const EventDashboard = () => {
     remarks: ''
   });
   const [savingParticipant, setSavingParticipant] = useState(false);
+  const [eventQuiz, setEventQuiz] = useState(null);
+  const [togglingQuizFlow, setTogglingQuizFlow] = useState(false);
   const remarksInitialized = useRef(false);
   const participantsCountRef = useRef(-1);
   const activeEventRef = useRef(null);
@@ -65,6 +67,12 @@ const EventDashboard = () => {
             setTrainingType('Initial');
           }
           remarksInitialized.current = true;
+        }
+        if (activeEvent.type === 'Training') {
+          const qRes = await getEventQuizConfig(eventId);
+          if (!qRes.tableMissing) {
+            setEventQuiz(qRes.quiz);
+          }
         }
       }
     }
@@ -151,7 +159,7 @@ const EventDashboard = () => {
 
     // Generate unique verification data for the Instructor/Chairman QR code
     const verificationText = `VERIFIED ${leaderTitle}: ${currentUser?.name || 'N/A'} (${currentUser?.staff_id || 'N/A'})${activeLoa ? ` | LOA: ${activeLoa}` : ''} | EVENT: ${event.event_code || 'N/A'} | SUBJ: ${event.name} | DATE: ${event.date}${event.type === 'Training' ? ` | TYPE: ${selectedTrainingType}` : ''} | SYSTEM: ATTENDSYNC`;
-    
+
     try {
       // Persist any entered LOA to users table so instructor profile is updated
       for (const staffId of Object.keys(loaOverrides)) {
@@ -197,7 +205,7 @@ const EventDashboard = () => {
 
   const handleGenerateSoftCopy = async () => {
     if (participants.length === 0) return;
-    
+
     const selectedTrainingType = event.type === 'Training' ? (trainingType || event.training_type || 'Initial') : null;
 
     // Inject the overridden LOAs and selected trainingType into event
@@ -210,7 +218,7 @@ const EventDashboard = () => {
         loa_no: loaOverrides[ld.staff_id] || ld.loa_no
       }))
     };
-    
+
     // Pass event.creator (whoever created the event), not the logged-in user
     await exportAttendancePDF(updatedEvent, participants, event.creator);
   };
@@ -267,15 +275,15 @@ const EventDashboard = () => {
           prev.map(p =>
             p.id === editingParticipant.id
               ? {
-                  ...p,
-                  name: participantForm.name.trim(),
-                  staffId: participantForm.staffId.trim(),
-                  rank: participantForm.rank.trim(),
-                  hub: participantForm.hub.trim(),
-                  license: participantForm.license.trim(),
-                  scannedAt: updatedIsoTime,
-                  remarks: participantForm.remarks.trim()
-                }
+                ...p,
+                name: participantForm.name.trim(),
+                staffId: participantForm.staffId.trim(),
+                rank: participantForm.rank.trim(),
+                hub: participantForm.hub.trim(),
+                license: participantForm.license.trim(),
+                scannedAt: updatedIsoTime,
+                remarks: participantForm.remarks.trim()
+              }
               : p
           )
         );
@@ -308,6 +316,33 @@ const EventDashboard = () => {
     hasPermission(currentUser, 'certificates', 'read') ||
     hasPermission(currentUser, 'certificates', 'write')
   );
+  const canManageQuiz = event.type === 'Training' && (
+    hasPermission(currentUser, 'quizzes', 'write') ||
+    isSystemAdmin ||
+    isAdmin ||
+    isAssignedLeader
+  );
+
+  const handleToggleQuizFlow = async () => {
+    if (!canManageQuiz || togglingQuizFlow) return;
+    setTogglingQuizFlow(true);
+    try {
+      const nextRequired = !(eventQuiz?.is_required);
+      const { data, error } = await toggleEventQuizFlow(
+        event.id,
+        event.name,
+        nextRequired,
+        currentUser?.staff_id || currentUser?.name || null
+      );
+      if (error) {
+        alert(`Could not update Quiz Flow (${error.message}). Make sure 05_quiz_system.sql has been run.`);
+      } else {
+        setEventQuiz(prev => ({ ...(prev || {}), ...data }));
+      }
+    } finally {
+      setTogglingQuizFlow(false);
+    }
+  };
 
   const lockStatus = getActivationLockStatus(event, 30, now);
   // Activation is locked for assigned instructors for Training sessions until 30 minutes before start time
@@ -348,7 +383,7 @@ const EventDashboard = () => {
                 )}
               </div>
             </div>
-            
+
             <div style={{ background: 'rgba(255,255,255,0.03)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid var(--border-color)', minWidth: '140px' }}>
               <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.4rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Assigned {leaderLabel}</p>
               {(event.leaders || []).map((leader, i) => (
@@ -541,10 +576,10 @@ const EventDashboard = () => {
                             <label style={{ fontSize: '0.8rem', color: isMissing ? '#fca5a5' : 'var(--text-secondary)', marginBottom: '0.35rem', fontWeight: 600 }}>
                               {ld.name} ({ld.staff_id}) {isMissing && <span style={{ color: '#f87171' }}>(Required)</span>}
                             </label>
-                            <input 
-                              type="text" 
+                            <input
+                              type="text"
                               required
-                              className="form-control" 
+                              className="form-control"
                               placeholder="Enter Instructor LOA Number (e.g. LOA/2026/0123)"
                               value={val}
                               onChange={(e) => handleLoaChange(ld.staff_id, e.target.value)}
@@ -566,10 +601,10 @@ const EventDashboard = () => {
                         <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.35rem', fontWeight: 600 }}>
                           {currentUser?.name || 'Instructor'} ({currentUser?.staff_id || 'N/A'}) <span style={{ color: '#f87171' }}>*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          className="form-control" 
+                          className="form-control"
                           placeholder="Enter Instructor LOA Number (e.g. LOA/2026/0123)"
                           value={currentUser?.staff_id ? (loaOverrides[currentUser.staff_id] !== undefined ? loaOverrides[currentUser.staff_id] : (currentUser?.loa_no || '')) : ''}
                           onChange={(e) => currentUser?.staff_id && handleLoaChange(currentUser.staff_id, e.target.value)}
@@ -590,12 +625,12 @@ const EventDashboard = () => {
                     </p>
                   </div>
                 )}
-  
+
                 <div style={{ width: '100%', marginBottom: '1.25rem', textAlign: 'left' }}>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '600', marginBottom: '0.4rem', color: 'var(--text-secondary)' }}>Meeting / Training Remarks</label>
-                  <textarea 
-                    className="form-control" 
-                    style={{ minHeight: '90px', resize: 'none' }} 
+                  <textarea
+                    className="form-control"
+                    style={{ minHeight: '90px', resize: 'none' }}
                     placeholder="Enter any official remarks, observations, or conclusions here..."
                     value={remarks}
                     onChange={(e) => setRemarks(e.target.value)}
@@ -625,7 +660,7 @@ const EventDashboard = () => {
                 <CheckCircle size={38} />
               </div>
               <h3 style={{ fontSize: '1.35rem', marginBottom: '0.75rem' }}>Event Active</h3>
-              
+
               {/* Training Type Selector for Active Event */}
               {event.type === 'Training' && (
                 <div style={{ padding: '0.85rem 1rem', background: 'rgba(255,255,255,0.03)', borderRadius: '14px', border: '1px solid var(--border-color)', marginBottom: '1rem', width: '100%', textAlign: 'left' }}>
@@ -676,16 +711,16 @@ const EventDashboard = () => {
               <div style={{ padding: '1rem', background: 'rgba(255,255,255,0.03)', borderRadius: '14px', border: '1px solid var(--border-color)', marginBottom: '1.25rem', width: '100%', textAlign: 'left' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                   <p style={{ margin: 0, fontSize: '0.7rem', color: 'var(--aa-red)', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Official Remarks</p>
-                  <button 
+                  <button
                     onClick={handleUpdateRemarks}
                     style={{ background: 'none', border: 'none', color: 'var(--accent-success)', fontSize: '0.72rem', fontWeight: '700', cursor: 'pointer', padding: '0.2rem 0.4rem', display: 'flex', alignItems: 'center', gap: '4px' }}
                   >
                     <Save size={12} /> SAVE CHANGES
                   </button>
                 </div>
-                <textarea 
-                  className="form-control" 
-                  style={{ minHeight: '70px', background: 'transparent', border: 'none', padding: 0, color: 'var(--text-primary)', fontSize: '0.9rem', resize: 'none' }} 
+                <textarea
+                  className="form-control"
+                  style={{ minHeight: '70px', background: 'transparent', border: 'none', padding: 0, color: 'var(--text-primary)', fontSize: '0.9rem', resize: 'none' }}
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
                   placeholder="Update meeting observations or conclusions..."
@@ -703,9 +738,9 @@ const EventDashboard = () => {
                       <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
                         {ld.name} ({ld.staff_id})
                       </label>
-                      <input 
-                        type="text" 
-                        className="form-control" 
+                      <input
+                        type="text"
+                        className="form-control"
                         placeholder={`Default LOA: ${ld.loa_no || 'None'}`}
                         value={loaOverrides[ld.staff_id] !== undefined ? loaOverrides[ld.staff_id] : (ld.loa_no || '')}
                         onChange={(e) => handleLoaChange(ld.staff_id, e.target.value)}
@@ -722,9 +757,9 @@ const EventDashboard = () => {
               <p style={{ color: 'var(--text-secondary)', marginBottom: '1.25rem', maxWidth: '350px', fontSize: '0.88rem' }}>
                 Attendance is active. Open screen presentation for attendee scanning.
               </p>
-              <button 
-                onClick={() => window.open(`/qr/${event.id}`, '_blank')} 
-                className="btn btn-primary" 
+              <button
+                onClick={() => window.open(`/qr/${event.id}`, '_blank')}
+                className="btn btn-primary"
                 style={{ fontSize: '1.05rem', padding: '1rem 1.5rem', width: '100%', borderRadius: '14px', display: 'flex', justifyContent: 'center' }}
               >
                 <ExternalLink size={20} /> Screen Presentation QR
@@ -749,6 +784,34 @@ const EventDashboard = () => {
               <FileDown size={16} />
               Export PDF
             </button>
+            {canManageQuiz && (
+              <button
+                type="button"
+                onClick={handleToggleQuizFlow}
+                disabled={togglingQuizFlow}
+                className="btn btn-outline"
+                style={{
+                  padding: '0.55rem 0.9rem',
+                  borderColor: eventQuiz?.is_required ? '#10B981' : 'var(--border-color)',
+                  color: eventQuiz?.is_required ? '#6EE7B7' : 'var(--text-secondary)'
+                }}
+                title="Toggle whether this Training requires a Quiz before Certificate generation"
+              >
+                <ClipboardCheck size={16} />
+                Quiz Flow: {eventQuiz?.is_required ? 'ON' : 'OFF'}
+              </button>
+            )}
+            {canManageQuiz && eventQuiz?.is_required && (
+              <button
+                type="button"
+                onClick={() => navigate(`/quiz-manager/${event.id}`)}
+                className="btn btn-outline"
+                style={{ padding: '0.55rem 0.95rem', borderColor: 'rgba(59, 130, 246, 0.5)', color: '#93C5FD' }}
+              >
+                <ClipboardCheck size={16} />
+                Manage Quiz
+              </button>
+            )}
             {canGenerateCertificates && (
               <button
                 onClick={() => navigate(`/certificates/${event.id}`)}

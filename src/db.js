@@ -1658,3 +1658,520 @@ export const getCertificateTrackerData = async () => {
   };
 };
 
+// --- QUIZ BANK, EVENT QUIZ MANAGER & QUIZ DASHBOARD (EGRESS-OPTIMIZED) ---
+
+let cachedQuizBank = null;
+let lastQuizBankFetch = 0;
+const QUIZ_BANK_CACHE_TTL = 120000; // 2 minutes
+
+export const invalidateQuizBankCache = () => {
+  cachedQuizBank = null;
+  lastQuizBankFetch = 0;
+};
+
+export const getQuizBank = async (forceRefresh = false) => {
+  const now = Date.now();
+  if (!forceRefresh && cachedQuizBank && (now - lastQuizBankFetch) < QUIZ_BANK_CACHE_TTL) {
+    return { data: cachedQuizBank, tableMissing: false, error: null };
+  }
+
+  const { data, error } = await supabase
+    .from('quiz_bank')
+    .select('id, category, department, question_text, question_type, allow_multiple, options, correct_options, sample_answer, default_points, created_by, created_at')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.warn('Error fetching quiz_bank:', error.message);
+    return { data: cachedQuizBank || [], tableMissing: true, error };
+  }
+
+  cachedQuizBank = data || [];
+  lastQuizBankFetch = now;
+  return { data: cachedQuizBank, tableMissing: false, error: null };
+};
+
+export const addQuizBankQuestion = async (payload, createdBy = null) => {
+  const { data, error } = await supabase
+    .from('quiz_bank')
+    .insert([{
+      category: payload.category?.trim() || 'General',
+      department: payload.department || 'Flight Operation',
+      question_text: payload.question_text?.trim(),
+      question_type: payload.question_type || 'multiple_choice',
+      allow_multiple: Boolean(payload.allow_multiple),
+      options: payload.options || [],
+      correct_options: payload.correct_options || [],
+      sample_answer: payload.sample_answer?.trim() || null,
+      default_points: Number(payload.default_points) || 10,
+      created_by: createdBy
+    }])
+    .select('id, category, department, question_text, question_type, allow_multiple, options, correct_options, sample_answer, default_points, created_by, created_at')
+    .maybeSingle();
+
+  if (error) return { data: null, error };
+  invalidateQuizBankCache();
+  return { data, error: null };
+};
+
+export const updateQuizBankQuestion = async (id, payload) => {
+  const { data, error } = await supabase
+    .from('quiz_bank')
+    .update({
+      category: payload.category?.trim() || 'General',
+      department: payload.department || 'Flight Operation',
+      question_text: payload.question_text?.trim(),
+      question_type: payload.question_type || 'multiple_choice',
+      allow_multiple: Boolean(payload.allow_multiple),
+      options: payload.options || [],
+      correct_options: payload.correct_options || [],
+      sample_answer: payload.sample_answer?.trim() || null,
+      default_points: Number(payload.default_points) || 10,
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', id)
+    .select('id, category, department, question_text, question_type, allow_multiple, options, correct_options, sample_answer, default_points, created_by, created_at')
+    .maybeSingle();
+
+  if (error) return { data: null, error };
+  invalidateQuizBankCache();
+  return { data, error: null };
+};
+
+export const deleteQuizBankQuestion = async (id) => {
+  const { error } = await supabase.from('quiz_bank').delete().eq('id', id);
+  if (!error) invalidateQuizBankCache();
+  return { error };
+};
+
+export const getEventQuizConfig = async (eventId) => {
+  if (!eventId) return { quiz: null, questions: [], tableMissing: false, error: null };
+
+  const { data: quiz, error } = await supabase
+    .from('event_quizzes')
+    .select('id, event_id, title, is_required, is_active, passing_score, max_attempts, shuffle_questions, participant_overrides, created_by, updated_at')
+    .eq('event_id', eventId)
+    .maybeSingle();
+
+  if (error) {
+    console.warn('Error fetching event_quizzes:', error.message);
+    return { quiz: null, questions: [], tableMissing: true, error };
+  }
+
+  if (!quiz) {
+    return { quiz: null, questions: [], tableMissing: false, error: null };
+  }
+
+  const { data: questions, error: qErr } = await supabase
+    .from('event_quiz_questions')
+    .select('id, event_quiz_id, question_id, question_order, points, question_text, question_type, allow_multiple, options, correct_options, sample_answer')
+    .eq('event_quiz_id', quiz.id)
+    .order('question_order', { ascending: true });
+
+  return {
+    quiz,
+    questions: questions || [],
+    tableMissing: false,
+    error: qErr || null
+  };
+};
+
+export const toggleEventQuizFlow = async (eventId, eventName, isRequired, createdBy = null) => {
+  const { data: existing, error: fetchErr } = await supabase
+    .from('event_quizzes')
+    .select('id, is_required')
+    .eq('event_id', eventId)
+    .maybeSingle();
+
+  if (fetchErr) return { data: null, error: fetchErr };
+
+  if (existing) {
+    const { data, error } = await supabase
+      .from('event_quizzes')
+      .update({ is_required: Boolean(isRequired), updated_at: new Date().toISOString() })
+      .eq('id', existing.id)
+      .select('id, event_id, is_required, is_active')
+      .maybeSingle();
+    return { data, error };
+  }
+
+  const { data, error } = await supabase
+    .from('event_quizzes')
+    .insert([{
+      event_id: eventId,
+      title: `${eventName || 'Training'} Quiz`,
+      is_required: Boolean(isRequired),
+      is_active: false,
+      passing_score: 70,
+      max_attempts: 3,
+      created_by: createdBy
+    }])
+    .select('id, event_id, is_required, is_active')
+    .maybeSingle();
+
+  return { data, error };
+};
+
+export const saveEventQuizConfig = async ({ eventId, config, questions, createdBy = null }) => {
+  const quizPayload = {
+    event_id: eventId,
+    title: config.title?.trim() || 'Training Quiz',
+    is_required: config.is_required !== false,
+    is_active: Boolean(config.is_active),
+    passing_score: Number(config.passing_score) || 0,
+    max_attempts: Math.max(1, parseInt(config.max_attempts, 10) || 3),
+    shuffle_questions: Boolean(config.shuffle_questions),
+    created_by: createdBy,
+    updated_at: new Date().toISOString()
+  };
+
+  const { data: savedQuiz, error: quizErr } = await supabase
+    .from('event_quizzes')
+    .upsert(quizPayload, { onConflict: 'event_id' })
+    .select('id, event_id, title, is_required, is_active, passing_score, max_attempts, shuffle_questions, participant_overrides')
+    .maybeSingle();
+
+  if (quizErr || !savedQuiz) {
+    return { quiz: null, questions: [], error: quizErr };
+  }
+
+  // Replace event_quiz_questions cleanly
+  const { error: delErr } = await supabase
+    .from('event_quiz_questions')
+    .delete()
+    .eq('event_quiz_id', savedQuiz.id);
+
+  if (delErr) {
+    return { quiz: savedQuiz, questions: [], error: delErr };
+  }
+
+  let savedQuestions = [];
+  if (questions && questions.length > 0) {
+    const rows = questions.map((q, idx) => ({
+      event_quiz_id: savedQuiz.id,
+      question_id: q.question_id || q.id || null,
+      question_order: idx + 1,
+      points: Number(q.points ?? q.default_points) || 10,
+      question_text: q.question_text,
+      question_type: q.question_type,
+      allow_multiple: Boolean(q.allow_multiple),
+      options: q.options || [],
+      correct_options: q.correct_options || [],
+      sample_answer: q.sample_answer || null
+    }));
+
+    const { data: insQ, error: insErr } = await supabase
+      .from('event_quiz_questions')
+      .insert(rows)
+      .select('id, event_quiz_id, question_id, question_order, points, question_text, question_type, allow_multiple, options, correct_options, sample_answer')
+      .order('question_order', { ascending: true });
+
+    if (insErr) {
+      return { quiz: savedQuiz, questions: [], error: insErr };
+    }
+    savedQuestions = insQ || [];
+  }
+
+  return { quiz: savedQuiz, questions: savedQuestions, error: null };
+};
+
+export const updateEventQuizParticipantOverride = async (eventQuizId, currentOverrides, staffId, patch) => {
+  const existing = currentOverrides?.[staffId] || {};
+  const nextOverrides = {
+    ...(currentOverrides || {}),
+    [staffId]: {
+      ...existing,
+      ...patch
+    }
+  };
+
+  const { data, error } = await supabase
+    .from('event_quizzes')
+    .update({
+      participant_overrides: nextOverrides,
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', eventQuizId)
+    .select('id, participant_overrides')
+    .maybeSingle();
+
+  return { data, error };
+};
+
+export const getEventQuizAttempts = async (eventQuizId, includeAnswers = false) => {
+  if (!eventQuizId) return { data: [], error: null };
+
+  const cols = includeAnswers
+    ? 'id, event_quiz_id, event_id, staff_id, participant_name, attempt_number, answers, manual_scores, auto_score, manual_score, total_score, max_points, status, is_passed, graded_by, graded_at, submitted_at'
+    : 'id, event_quiz_id, event_id, staff_id, participant_name, attempt_number, auto_score, manual_score, total_score, max_points, status, is_passed, graded_by, graded_at, submitted_at';
+
+  const { data, error } = await supabase
+    .from('quiz_attempts')
+    .select(cols)
+    .eq('event_quiz_id', eventQuizId)
+    .order('submitted_at', { ascending: false });
+
+  return { data: data || [], error };
+};
+
+export const getParticipantAttendanceAndQuizStatus = async (eventId, staffId) => {
+  // Lightweight check: only 3 columns from event_signatures (no base64 signature_data!)
+  const { data: sig, error: sigErr } = await supabase
+    .from('event_signatures')
+    .select('id, staff_id, participant_name')
+    .eq('event_id', eventId)
+    .eq('staff_id', staffId.trim())
+    .maybeSingle();
+
+  if (sigErr || !sig) {
+    return { attended: false, participant: null, attempts: [], error: sigErr };
+  }
+
+  const { data: attempts, error: attErr } = await supabase
+    .from('quiz_attempts')
+    .select('id, attempt_number, total_score, max_points, status, is_passed, submitted_at')
+    .eq('event_id', eventId)
+    .eq('staff_id', staffId.trim())
+    .order('attempt_number', { ascending: true });
+
+  return {
+    attended: true,
+    participant: sig,
+    attempts: attempts || [],
+    error: attErr || null
+  };
+};
+
+export const submitQuizAttempt = async ({
+  eventQuiz,
+  questions,
+  staffId,
+  participantName,
+  attemptNumber,
+  answers
+}) => {
+  let autoScore = 0;
+  let maxPoints = 0;
+  let hasTextQuestions = false;
+
+  questions.forEach(q => {
+    const pts = Number(q.points) || 0;
+    maxPoints += pts;
+
+    if (q.question_type === 'text') {
+      hasTextQuestions = true;
+      return;
+    }
+
+    const expected = (q.correct_options || []).map(v => String(v).trim().toLowerCase()).sort();
+    const rawAns = answers[q.id];
+    const given = (Array.isArray(rawAns) ? rawAns : (rawAns ? [rawAns] : []))
+      .map(v => String(v).trim().toLowerCase())
+      .sort();
+
+    if (expected.length > 0 && expected.length === given.length && expected.every((val, i) => val === given[i])) {
+      autoScore += pts;
+    }
+  });
+
+  const passingScore = Number(eventQuiz.passing_score) || 0;
+  const isPassed = !hasTextQuestions && autoScore >= passingScore;
+  const status = hasTextQuestions ? 'pending_review' : (isPassed ? 'passed' : 'failed');
+
+  const { data, error } = await supabase
+    .from('quiz_attempts')
+    .insert([{
+      event_quiz_id: eventQuiz.id,
+      event_id: eventQuiz.event_id,
+      staff_id: staffId.trim(),
+      participant_name: participantName,
+      attempt_number: attemptNumber,
+      answers,
+      manual_scores: {},
+      auto_score: autoScore,
+      manual_score: 0,
+      total_score: autoScore,
+      max_points: maxPoints,
+      status,
+      is_passed: isPassed
+    }])
+    .select('id, attempt_number, auto_score, manual_score, total_score, max_points, status, is_passed, submitted_at')
+    .maybeSingle();
+
+  return { data, error };
+};
+
+export const gradeQuizTextAnswers = async ({
+  attemptId,
+  autoScore,
+  manualScores,
+  passingScore,
+  gradedBy
+}) => {
+  const manualSum = Object.values(manualScores || {}).reduce((acc, v) => acc + (Number(v) || 0), 0);
+  const totalScore = Math.round(((Number(autoScore) || 0) + manualSum) * 100) / 100;
+  const isPassed = totalScore >= (Number(passingScore) || 0);
+  const status = isPassed ? 'passed' : 'failed';
+
+  const { data, error } = await supabase
+    .from('quiz_attempts')
+    .update({
+      manual_scores: manualScores || {},
+      manual_score: manualSum,
+      total_score: totalScore,
+      status,
+      is_passed: isPassed,
+      graded_by: gradedBy || null,
+      graded_at: new Date().toISOString()
+    })
+    .eq('id', attemptId)
+    .select('id, attempt_number, auto_score, manual_score, total_score, max_points, status, is_passed, manual_scores, graded_by, graded_at')
+    .maybeSingle();
+
+  return { data, error };
+};
+
+export const getEventQuizGateForCertificates = async (eventId) => {
+  const { data: quiz, error } = await supabase
+    .from('event_quizzes')
+    .select('id, event_id, title, is_required, is_active, passing_score, max_attempts, participant_overrides')
+    .eq('event_id', eventId)
+    .maybeSingle();
+
+  if (error || !quiz) {
+    return { quiz: null, attemptsByStaff: {}, error };
+  }
+
+  const { data: attempts } = await supabase
+    .from('quiz_attempts')
+    .select('staff_id, attempt_number, total_score, max_points, status, is_passed, submitted_at')
+    .eq('event_quiz_id', quiz.id)
+    .order('attempt_number', { ascending: true });
+
+  const attemptsByStaff = {};
+  (attempts || []).forEach(a => {
+    if (!attemptsByStaff[a.staff_id]) attemptsByStaff[a.staff_id] = [];
+    attemptsByStaff[a.staff_id].push(a);
+  });
+
+  return { quiz, attemptsByStaff, error: null };
+};
+
+export const getQuizDashboardData = async () => {
+  // Egress-minimal queries: never fetch signature_data, leader_signature, or answers JSONB
+  const [evRes, quizRes, sigRes, attRes] = await Promise.all([
+    supabase
+      .from('events')
+      .select('id, subject, event_date, department, training_type, event_assignments(users(full_name))')
+      .eq('event_type', 'Training')
+      .order('event_date', { ascending: false }),
+    supabase
+      .from('event_quizzes')
+      .select('id, event_id, title, is_required, is_active, passing_score, max_attempts, participant_overrides, updated_at'),
+    supabase
+      .from('event_signatures')
+      .select('event_id, staff_id'),
+    supabase
+      .from('quiz_attempts')
+      .select('event_id, event_quiz_id, staff_id, attempt_number, total_score, max_points, status, is_passed, submitted_at')
+  ]);
+
+  if (quizRes.error) {
+    return { events: [], totals: {}, tableMissing: true, error: quizRes.error };
+  }
+
+  const quizByEvent = {};
+  (quizRes.data || []).forEach(q => {
+    quizByEvent[q.event_id] = q;
+  });
+
+  const attendedByEvent = {};
+  (sigRes.data || []).forEach(s => {
+    if (!attendedByEvent[s.event_id]) attendedByEvent[s.event_id] = new Set();
+    attendedByEvent[s.event_id].add(s.staff_id);
+  });
+
+  const attemptsByEvent = {};
+  (attRes.data || []).forEach(a => {
+    if (!attemptsByEvent[a.event_id]) attemptsByEvent[a.event_id] = [];
+    attemptsByEvent[a.event_id].push(a);
+  });
+
+  let totalQuizEvents = 0;
+  let totalPassed = 0;
+  let totalPendingReview = 0;
+  let totalBypassed = 0;
+  let totalAttemptsCount = (attRes.data || []).length;
+
+  const events = (evRes.data || []).map(ev => {
+    const quiz = quizByEvent[ev.id] || null;
+    const attendedSet = attendedByEvent[ev.id] || new Set();
+    const attempts = attemptsByEvent[ev.id] || [];
+    const overrides = quiz?.participant_overrides || {};
+
+    if (quiz && quiz.is_required) totalQuizEvents += 1;
+
+    const byStaff = {};
+    attempts.forEach(a => {
+      if (!byStaff[a.staff_id]) byStaff[a.staff_id] = [];
+      byStaff[a.staff_id].push(a);
+    });
+
+    let passedCount = 0;
+    let pendingReviewCount = 0;
+    let failedCount = 0;
+    let bypassedCount = 0;
+
+    attendedSet.forEach(staffId => {
+      const ov = overrides[staffId];
+      const staffAtts = byStaff[staffId] || [];
+      const hasPassed = staffAtts.some(a => a.is_passed);
+      const hasPending = !hasPassed && staffAtts.some(a => a.status === 'pending_review');
+
+      if (ov?.bypassed) {
+        bypassedCount += 1;
+        passedCount += 1;
+      } else if (hasPassed) {
+        passedCount += 1;
+      } else if (hasPending) {
+        pendingReviewCount += 1;
+      } else if (staffAtts.length > 0) {
+        failedCount += 1;
+      }
+    });
+
+    totalPassed += passedCount;
+    totalPendingReview += pendingReviewCount;
+    totalBypassed += bypassedCount;
+
+    return {
+      id: ev.id,
+      name: ev.subject,
+      date: ev.event_date,
+      department: ev.department || 'Flight Operation',
+      trainingType: ev.training_type || 'Initial',
+      leaders: (ev.event_assignments || []).map(a => a.users?.full_name).filter(Boolean),
+      quiz,
+      attendedCount: attendedSet.size,
+      takenCount: Object.keys(byStaff).length,
+      passedCount,
+      pendingReviewCount,
+      failedCount,
+      bypassedCount,
+      attemptsCount: attempts.length
+    };
+  });
+
+  return {
+    events,
+    totals: {
+      totalQuizEvents,
+      totalAttempts: totalAttemptsCount,
+      totalPassed,
+      totalPendingReview,
+      totalBypassed
+    },
+    tableMissing: false,
+    error: null
+  };
+};
+

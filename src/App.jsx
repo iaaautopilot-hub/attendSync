@@ -13,7 +13,8 @@ import {
   Key, 
   UserCheck,
   Shield,
-  Award
+  Award,
+  ClipboardCheck
 } from 'lucide-react';
 import { getCurrentUser, logoutUser } from './db';
 import { hasPermission } from './utils/permissionUtils';
@@ -29,6 +30,10 @@ import ChangePassword from './pages/ChangePassword';
 import TrainingAnalytics from './pages/TrainingAnalytics';
 import CertificateGenerator from './pages/CertificateGenerator';
 import CertificateTracker from './pages/CertificateTracker';
+import QuizDashboard from './pages/QuizDashboard';
+import QuizBank from './pages/QuizBank';
+import EventQuizManager from './pages/EventQuizManager';
+import TakeQuiz from './pages/TakeQuiz';
 import Login from './pages/Login';
 
 const ProtectedRoute = ({ children, allowedRoles, requiredPermission }) => {
@@ -108,6 +113,9 @@ function AppNavigation() {
 
   const canCreateEvent = hasPermission(user, 'events', 'write');
   const canViewCertificates = hasPermission(user, 'certificates', 'read');
+  const canViewQuizDashboard =
+    hasPermission(user, 'quizzes', 'read') &&
+    user?.multi_roles?.some(r => ['instructor', 'admin', 'system administrator'].includes(r.toLowerCase()));
   const canViewAnalytics = hasPermission(user, 'analytics', 'read');
   const canViewUsers = hasPermission(user, 'users', 'read');
   const canViewRoles = hasPermission(user, 'roles', 'read');
@@ -136,6 +144,11 @@ function AppNavigation() {
               {canViewCertificates && (
                 <Link to="/certificates" className={`btn ${location.pathname === '/certificates' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.55rem 1.1rem' }}>
                   Certificates
+                </Link>
+              )}
+              {canViewQuizDashboard && (
+                <Link to="/quiz-dashboard" className={`btn ${(location.pathname === '/quiz-dashboard' || location.pathname === '/quiz-bank') ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.55rem 1.1rem' }}>
+                  Quiz
                 </Link>
               )}
               {canViewAnalytics && (
@@ -252,6 +265,17 @@ function AppNavigation() {
                 >
                   <Award size={18} />
                   <span>Certificates</span>
+                </Link>
+              )}
+
+              {canViewQuizDashboard && (
+                <Link 
+                  to="/quiz-dashboard" 
+                  className={`mobile-nav-link ${(location.pathname === '/quiz-dashboard' || location.pathname === '/quiz-bank') ? 'active' : ''}`}
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  <ClipboardCheck size={18} />
+                  <span>Quiz Dashboard</span>
                 </Link>
               )}
 
@@ -386,6 +410,22 @@ function App() {
                 <CertificateGenerator />
               </ProtectedRoute>
             } />
+            <Route path="/quiz-dashboard" element={
+              <ProtectedRoute allowedRoles={['Instructor', 'Admin', 'System Administrator']}>
+                <QuizDashboard />
+              </ProtectedRoute>
+            } />
+            <Route path="/quiz-bank" element={
+              <ProtectedRoute requiredPermission={{ module: 'quizzes', action: 'read' }}>
+                <QuizBank />
+              </ProtectedRoute>
+            } />
+            <Route path="/quiz-manager/:eventId" element={
+              <ProtectedRoute requiredPermission={{ module: 'quizzes', action: 'read' }}>
+                <EventQuizManager />
+              </ProtectedRoute>
+            } />
+            <Route path="/quiz/:eventId" element={<TakeQuiz />} />
             <Route path="/qr/:eventId" element={
               <ProtectedRoute>
                 <QRDisplay />

@@ -15,6 +15,11 @@ export const PERMISSION_MODULES = [
     description: 'Preview certificates, issue/export PDFs & edit stamps/signatures, or revoke records.'
   },
   {
+    key: 'quizzes',
+    label: 'Quiz Bank & Quiz Manager',
+    description: 'View Quiz Dashboard & Bank, create/configure/grade quizzes, or delete quiz bank questions.'
+  },
+  {
     key: 'analytics',
     label: 'Training Analytics',
     description: 'View instructor training hours dashboard and drill-down reports.'
@@ -57,6 +62,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   'admin': {
     events: { read: true, write: true, delete: true },
     certificates: { read: true, write: true, delete: false },
+    quizzes: { read: true, write: true, delete: true },
     analytics: { read: true, write: false, delete: false },
     users: { read: true, write: true, delete: false },
     departments: { read: false, write: false, delete: false },
@@ -65,6 +71,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   'instructor': {
     events: { read: true, write: true, delete: false },
     certificates: { read: true, write: true, delete: false },
+    quizzes: { read: true, write: true, delete: false },
     analytics: { read: true, write: false, delete: false },
     users: { read: false, write: false, delete: false },
     departments: { read: false, write: false, delete: false },
@@ -73,6 +80,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   'chairman': {
     events: { read: true, write: true, delete: false },
     certificates: { read: false, write: false, delete: false },
+    quizzes: { read: false, write: false, delete: false },
     analytics: { read: false, write: false, delete: false },
     users: { read: false, write: false, delete: false },
     departments: { read: false, write: false, delete: false },
