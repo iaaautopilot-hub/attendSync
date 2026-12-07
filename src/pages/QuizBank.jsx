@@ -52,8 +52,8 @@ const QuizBank = () => {
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Modal state
-  const [modalOpen, setModalOpen] = useState(false);
+  // Inline composer state (replaces cramped modal)
+  const [composerOpen, setComposerOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState(null);
@@ -130,11 +130,11 @@ const QuizBank = () => {
     currentPage * itemsPerPage
   );
 
-  const openAddModal = () => {
+  const openAddComposer = () => {
     setEditingId(null);
     setForm({
-      category: categories[0] || 'General',
-      department: departments[0]?.name || 'Flight Operation',
+      category: form.category || categories[0] || 'General',
+      department: form.department || departments[0]?.name || 'Flight Operation',
       question_text: '',
       question_type: 'multiple_choice',
       allow_multiple: false,
@@ -143,10 +143,11 @@ const QuizBank = () => {
       sample_answer: '',
       default_points: 10
     });
-    setModalOpen(true);
+    setComposerOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openEditModal = (q) => {
+  const openEditComposer = (q) => {
     setEditingId(q.id);
     const opts = q.question_type === 'multiple_choice'
       ? (q.options && q.options.length > 0 ? q.options : DEFAULT_MCQ_OPTIONS).map(o => ({ ...o }))
@@ -163,7 +164,8 @@ const QuizBank = () => {
       sample_answer: q.sample_answer || '',
       default_points: q.default_points ?? 10
     });
-    setModalOpen(true);
+    setComposerOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleTypeChange = (nextType) => {
@@ -204,8 +206,8 @@ const QuizBank = () => {
     });
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (e, keepOpen = false) => {
+    if (e?.preventDefault) e.preventDefault();
     if (!form.question_text.trim()) return;
 
     let finalOptions = [];
@@ -247,7 +249,18 @@ const QuizBank = () => {
         showToast('error', res.error.message || 'Failed to save question.');
       } else {
         showToast('success', editingId ? 'Question updated in Quiz Bank.' : 'New question added to Quiz Bank.');
-        setModalOpen(false);
+        if (keepOpen && !editingId) {
+          setForm(prev => ({
+            ...prev,
+            question_text: '',
+            options: DEFAULT_MCQ_OPTIONS.map(o => ({ ...o })),
+            correct_options: prev.question_type === 'true_false' ? ['True'] : (prev.question_type === 'multiple_choice' ? ['A'] : []),
+            sample_answer: ''
+          }));
+        } else {
+          setComposerOpen(false);
+          setEditingId(null);
+        }
         await loadData(true);
       }
     } finally {
@@ -292,8 +305,12 @@ const QuizBank = () => {
             <RefreshCw size={16} />
           </button>
           {canWrite && (
-            <button onClick={openAddModal} className="btn btn-primary" style={{ padding: '0.6rem 1.15rem' }}>
-              <Plus size={18} /> Add Question
+            <button
+              onClick={() => (composerOpen && !editingId ? setComposerOpen(false) : openAddComposer())}
+              className="btn btn-primary"
+              style={{ padding: '0.6rem 1.15rem' }}
+            >
+              {composerOpen && !editingId ? <><X size={17} /> Close Form</> : <><Plus size={18} /> Add Question</>}
             </button>
           )}
         </div>
@@ -321,6 +338,232 @@ const QuizBank = () => {
             <span>{toast.text}</span>
           </div>
           <button onClick={() => setToast(null)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}><X size={15} /></button>
+        </div>
+      )}
+
+      {/* Inline Question Composer Section (No Cramped Modal / No Inner Scrollbar) */}
+      {composerOpen && canWrite && (
+        <div
+          className="glass-card animate-fade-in"
+          style={{
+            marginBottom: '1.25rem',
+            border: editingId ? '1.5px solid rgba(245, 158, 11, 0.55)' : '1.5px solid rgba(226, 22, 41, 0.55)',
+            padding: '1.5rem'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.15rem', paddingBottom: '0.8rem', borderBottom: '1px solid var(--border-color)' }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '1.18rem' }}>
+                {editingId ? 'Edit Quiz Bank Question' : 'Add New Question to Quiz Bank'}
+              </h3>
+              <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                {editingId ? 'Update question details and answer key below' : 'Fill out the question and click "Save & Add Another" for fast bulk entry'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setComposerOpen(false); setEditingId(null); }}
+              className="btn btn-outline"
+              style={{ padding: '0.35rem 0.65rem' }}
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <form onSubmit={(e) => handleSubmit(e, false)}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.25rem', alignItems: 'start' }}>
+              {/* Left Column: Metadata, Type & Question Text */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 100px', gap: '0.65rem' }}>
+                  <div>
+                    <label className="form-label">Category</label>
+                    <input required type="text" className="form-control" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="e.g. A320, EDTO" />
+                  </div>
+                  <div>
+                    <label className="form-label">Department</label>
+                    <select className="form-control" value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })}>
+                      {departments.map(d => <option key={d.id} value={d.name}>{d.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label">Points</label>
+                    <input required type="number" min="1" step="0.5" className="form-control" value={form.default_points} onChange={(e) => setForm({ ...form, default_points: e.target.value })} />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="form-label">Answer Method</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem' }}>
+                    {[
+                      { id: 'multiple_choice', label: 'A/B/C/D Choice' },
+                      { id: 'true_false', label: 'True / False' },
+                      { id: 'text', label: 'Free Text' }
+                    ].map(t => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => handleTypeChange(t.id)}
+                        style={{
+                          padding: '0.6rem 0.5rem',
+                          borderRadius: '10px',
+                          cursor: 'pointer',
+                          border: form.question_type === t.id ? '2px solid var(--aa-red)' : '1px solid var(--border-color)',
+                          background: form.question_type === t.id ? 'rgba(226,22,41,0.18)' : 'rgba(255,255,255,0.03)',
+                          color: form.question_type === t.id ? '#fff' : 'var(--text-secondary)',
+                          fontWeight: form.question_type === t.id ? 700 : 500,
+                          fontSize: '0.82rem'
+                        }}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label>Question Text <span style={{ color: 'var(--aa-red)' }}>*</span></label>
+                  <textarea
+                    required
+                    className="form-control"
+                    style={{ minHeight: '122px' }}
+                    value={form.question_text}
+                    onChange={(e) => setForm({ ...form, question_text: e.target.value })}
+                    placeholder="Enter the question here..."
+                  />
+                </div>
+              </div>
+
+              {/* Right Column: Answer Options / Key */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                {form.question_type === 'multiple_choice' && (
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.55rem' }}>
+                      <label style={{ margin: 0, fontSize: '0.84rem', fontWeight: 700 }}>
+                        Answer Options (Click A–D to mark correct)
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', cursor: 'pointer', color: '#93C5FD', margin: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={form.allow_multiple}
+                          onChange={(e) => {
+                            const multi = e.target.checked;
+                            setForm(prev => ({
+                              ...prev,
+                              allow_multiple: multi,
+                              correct_options: multi ? prev.correct_options : prev.correct_options.slice(0, 1)
+                            }));
+                          }}
+                        />
+                        Allow Multiple Select
+                      </label>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                      {form.options.map((opt, idx) => {
+                        const isCorrect = form.correct_options.includes(opt.key);
+                        return (
+                          <div key={opt.key} style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                            <button
+                              type="button"
+                              onClick={() => toggleCorrectMcq(opt.key)}
+                              style={{
+                                width: '40px',
+                                height: '40px',
+                                borderRadius: '10px',
+                                border: isCorrect ? '2px solid #10B981' : '1px solid var(--border-color)',
+                                background: isCorrect ? 'rgba(16,185,129,0.22)' : 'rgba(255,255,255,0.04)',
+                                color: isCorrect ? '#6EE7B7' : 'var(--text-secondary)',
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                flexShrink: 0
+                              }}
+                              title="Click to toggle as correct answer"
+                            >
+                              {opt.key}
+                            </button>
+                            <input
+                              type="text"
+                              className="form-control"
+                              value={opt.text}
+                              onChange={(e) => {
+                                const nextOpts = [...form.options];
+                                nextOpts[idx] = { ...nextOpts[idx], text: e.target.value };
+                                setForm({ ...form, options: nextOpts });
+                              }}
+                              placeholder={`Option ${opt.key} text...`}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {form.question_type === 'true_false' && (
+                  <div>
+                    <label className="form-label">Select Correct Answer</label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                      {['True', 'False'].map(val => {
+                        const active = form.correct_options[0] === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setForm({ ...form, correct_options: [val] })}
+                            style={{
+                              padding: '1rem',
+                              borderRadius: '12px',
+                              border: active ? '2px solid #10B981' : '1px solid var(--border-color)',
+                              background: active ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.03)',
+                              color: active ? '#6EE7B7' : 'var(--text-secondary)',
+                              fontWeight: 700,
+                              fontSize: '1rem',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {active ? '✓ ' : ''}{val}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {form.question_type === 'text' && (
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label>Reference Answer / Grading Guide (Optional — Instructor Only)</label>
+                    <textarea
+                      className="form-control"
+                      style={{ minHeight: '150px' }}
+                      value={form.sample_answer}
+                      onChange={(e) => setForm({ ...form, sample_answer: e.target.value })}
+                      placeholder="Key points the instructor should check when assigning points to free-text answers..."
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border-color)', flexWrap: 'wrap' }}>
+              <button type="button" onClick={() => { setComposerOpen(false); setEditingId(null); }} className="btn btn-outline">
+                Cancel
+              </button>
+              {!editingId && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={(e) => handleSubmit(e, true)}
+                  className="btn btn-outline"
+                  style={{ borderColor: 'rgba(16,185,129,0.5)', color: '#6EE7B7' }}
+                >
+                  <Plus size={16} /> {saving ? 'Saving...' : 'Save & Add Another'}
+                </button>
+              )}
+              <button type="submit" disabled={saving} className="btn btn-primary">
+                <Save size={16} /> {saving ? 'Saving...' : (editingId ? 'Save Changes' : 'Save Question')}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -412,7 +655,7 @@ const QuizBank = () => {
 
                   <div style={{ display: 'flex', gap: '0.4rem' }}>
                     {canWrite && (
-                      <button onClick={() => openEditModal(q)} className="btn btn-outline" style={{ padding: '0.4rem 0.6rem' }} title="Edit Question">
+                      <button onClick={() => openEditComposer(q)} className="btn btn-outline" style={{ padding: '0.4rem 0.6rem' }} title="Edit Question">
                         <Edit2 size={15} />
                       </button>
                     )}
@@ -434,186 +677,6 @@ const QuizBank = () => {
           <button className="btn btn-outline" disabled={currentPage === 1} onClick={() => setCurrentPage(p => Math.max(1, p - 1))} style={{ padding: '0.45rem 0.9rem' }}>Previous</button>
           <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Page {currentPage} of {totalPages}</span>
           <button className="btn btn-outline" disabled={currentPage === totalPages} onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} style={{ padding: '0.45rem 0.9rem' }}>Next</button>
-        </div>
-      )}
-
-      {/* Add / Edit Question Modal */}
-      {modalOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '1rem', overflowY: 'auto' }} onClick={() => setModalOpen(false)}>
-          <div className="glass-card" style={{ width: '100%', maxWidth: '660px', maxHeight: '90vh', overflowY: 'auto', padding: '1.6rem' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.15rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
-              <h3 style={{ margin: 0 }}>{editingId ? 'Edit Quiz Bank Question' : 'Add Question to Quiz Bank'}</h3>
-              <button onClick={() => setModalOpen(false)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><X size={20} /></button>
-            </div>
-
-            <form onSubmit={handleSubmit}>
-              <div className="grid grid-cols-3" style={{ gap: '0.75rem', marginBottom: '0.9rem' }}>
-                <div>
-                  <label className="form-label">Category</label>
-                  <input required type="text" className="form-control" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="e.g. A320, EDTO, CRM" />
-                </div>
-                <div>
-                  <label className="form-label">Department</label>
-                  <select className="form-control" value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })}>
-                    {departments.map(d => <option key={d.id} value={d.name}>{d.name}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="form-label">Default Points</label>
-                  <input required type="number" min="1" step="0.5" className="form-control" value={form.default_points} onChange={(e) => setForm({ ...form, default_points: e.target.value })} />
-                </div>
-              </div>
-
-              {/* Question Type Selector */}
-              <div style={{ marginBottom: '0.9rem' }}>
-                <label className="form-label">Answer Method</label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.55rem' }}>
-                  {[
-                    { id: 'multiple_choice', label: 'A/B/C/D Choice' },
-                    { id: 'true_false', label: 'True / False' },
-                    { id: 'text', label: 'Free Text' }
-                  ].map(t => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => handleTypeChange(t.id)}
-                      style={{
-                        padding: '0.6rem',
-                        borderRadius: '10px',
-                        cursor: 'pointer',
-                        border: form.question_type === t.id ? '2px solid var(--aa-red)' : '1px solid var(--border-color)',
-                        background: form.question_type === t.id ? 'rgba(226,22,41,0.18)' : 'rgba(255,255,255,0.03)',
-                        color: form.question_type === t.id ? '#fff' : 'var(--text-secondary)',
-                        fontWeight: form.question_type === t.id ? 700 : 500,
-                        fontSize: '0.84rem'
-                      }}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label>Question Text <span style={{ color: 'var(--aa-red)' }}>*</span></label>
-                <textarea required className="form-control" style={{ minHeight: '85px' }} value={form.question_text} onChange={(e) => setForm({ ...form, question_text: e.target.value })} placeholder="Enter the question here..." />
-              </div>
-
-              {/* Multiple Choice Options */}
-              {form.question_type === 'multiple_choice' && (
-                <div style={{ marginBottom: '1rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                    <label style={{ margin: 0, fontSize: '0.84rem', fontWeight: 700 }}>Options (Check correct answer{form.allow_multiple ? 's' : ''})</label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', cursor: 'pointer', color: '#93C5FD' }}>
-                      <input
-                        type="checkbox"
-                        checked={form.allow_multiple}
-                        onChange={(e) => {
-                          const multi = e.target.checked;
-                          setForm(prev => ({
-                            ...prev,
-                            allow_multiple: multi,
-                            correct_options: multi ? prev.correct_options : prev.correct_options.slice(0, 1)
-                          }));
-                        }}
-                      />
-                      Allow Multiple Select
-                    </label>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                    {form.options.map((opt, idx) => {
-                      const isCorrect = form.correct_options.includes(opt.key);
-                      return (
-                        <div key={opt.key} style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                          <button
-                            type="button"
-                            onClick={() => toggleCorrectMcq(opt.key)}
-                            style={{
-                              width: '36px',
-                              height: '38px',
-                              borderRadius: '8px',
-                              border: isCorrect ? '2px solid #10B981' : '1px solid var(--border-color)',
-                              background: isCorrect ? 'rgba(16,185,129,0.22)' : 'rgba(255,255,255,0.04)',
-                              color: isCorrect ? '#6EE7B7' : 'var(--text-secondary)',
-                              fontWeight: 800,
-                              cursor: 'pointer',
-                              flexShrink: 0
-                            }}
-                            title="Mark as correct answer"
-                          >
-                            {opt.key}
-                          </button>
-                          <input
-                            type="text"
-                            className="form-control"
-                            value={opt.text}
-                            onChange={(e) => {
-                              const nextOpts = [...form.options];
-                              nextOpts[idx] = { ...nextOpts[idx], text: e.target.value };
-                              setForm({ ...form, options: nextOpts });
-                            }}
-                            placeholder={`Option ${opt.key} text...`}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* True / False */}
-              {form.question_type === 'true_false' && (
-                <div style={{ marginBottom: '1rem' }}>
-                  <label className="form-label">Correct Answer</label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
-                    {['True', 'False'].map(val => {
-                      const active = form.correct_options[0] === val;
-                      return (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() => setForm({ ...form, correct_options: [val] })}
-                          style={{
-                            padding: '0.7rem',
-                            borderRadius: '10px',
-                            border: active ? '2px solid #10B981' : '1px solid var(--border-color)',
-                            background: active ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.03)',
-                            color: active ? '#6EE7B7' : 'var(--text-secondary)',
-                            fontWeight: 700,
-                            cursor: 'pointer'
-                          }}
-                        >
-                          {val}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Free Text Reference Answer */}
-              {form.question_type === 'text' && (
-                <div className="form-group">
-                  <label>Reference Answer / Grading Guide (Optional — visible only to Instructor)</label>
-                  <textarea
-                    className="form-control"
-                    style={{ minHeight: '72px' }}
-                    value={form.sample_answer}
-                    onChange={(e) => setForm({ ...form, sample_answer: e.target.value })}
-                    placeholder="Key points the instructor should look for when assigning points..."
-                  />
-                </div>
-              )}
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', marginTop: '1.25rem' }}>
-                <button type="button" onClick={() => setModalOpen(false)} className="btn btn-outline">Cancel</button>
-                <button type="submit" disabled={saving} className="btn btn-primary">
-                  <Save size={16} /> {saving ? 'Saving...' : (editingId ? 'Save Question' : 'Add to Quiz Bank')}
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
       )}
     </div>

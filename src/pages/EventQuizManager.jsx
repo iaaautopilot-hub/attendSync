@@ -62,6 +62,7 @@ const EventQuizManager = () => {
   // Bank picker filters
   const [bankSearch, setBankSearch] = useState('');
   const [bankCategory, setBankCategory] = useState('ALL');
+  const [randomCount, setRandomCount] = useState('5');
 
   // UI states
   const [saving, setSaving] = useState(false);
@@ -167,6 +168,35 @@ const EventQuizManager = () => {
         points: Number(bankItem.default_points) || 10
       }
     ]);
+  };
+
+  const handlePickRandomQuestions = () => {
+    const count = Math.max(1, parseInt(randomCount, 10) || 1);
+    const available = filteredBank.filter(item => !selectedSourceIds.has(item.id));
+    if (available.length === 0) {
+      showToast('error', 'No unselected questions available in the current Quiz Bank filter.');
+      return;
+    }
+    const shuffled = [...available];
+    for (let i = shuffled.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    const picked = shuffled.slice(0, Math.min(count, shuffled.length));
+    setSelectedQuestions(prev => [
+      ...prev,
+      ...picked.map(bankItem => ({
+        question_id: bankItem.id,
+        question_text: bankItem.question_text,
+        question_type: bankItem.question_type,
+        allow_multiple: Boolean(bankItem.allow_multiple),
+        options: bankItem.options || [],
+        correct_options: bankItem.correct_options || [],
+        sample_answer: bankItem.sample_answer || '',
+        points: Number(bankItem.default_points) || 10
+      }))
+    ]);
+    showToast('success', `Randomly added ${picked.length} question(s) from the filtered Quiz Bank.`);
   };
 
   const removeQuestionAt = (idx) => {
@@ -454,9 +484,21 @@ const EventQuizManager = () => {
           <div className="grid grid-cols-2" style={{ gap: '1.25rem', alignItems: 'start' }}>
             {/* Selected Questions */}
             <div className="glass-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.9rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.9rem', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <h3 style={{ margin: 0, fontSize: '1.02rem' }}>Selected Questions ({selectedQuestions.length})</h3>
-                <span className="badge badge-blue">Total: {totalPoints} pts</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <span className="badge badge-blue">Total: {totalPoints} pts</span>
+                  {selectedQuestions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedQuestions([])}
+                      className="btn btn-outline"
+                      style={{ padding: '0.25rem 0.55rem', fontSize: '0.74rem', color: '#F87171' }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
 
               {selectedQuestions.length === 0 ? (
@@ -505,7 +547,7 @@ const EventQuizManager = () => {
                 <Link to="/quiz-bank" style={{ fontSize: '0.78rem', color: '#93C5FD' }}>+ Manage Bank</Link>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: '0.5rem', marginBottom: '0.85rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: '0.5rem', marginBottom: '0.65rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.03)' }}>
                   <Search size={14} style={{ color: 'var(--text-secondary)', marginRight: '0.45rem' }} />
                   <input type="text" placeholder="Search bank..." value={bankSearch} onChange={(e) => setBankSearch(e.target.value)} style={{ width: '100%', background: 'transparent', border: 'none', color: '#fff', fontSize: '0.84rem', outline: 'none' }} />
@@ -514,6 +556,29 @@ const EventQuizManager = () => {
                   <option value="ALL">All Categories</option>
                   {bankCategories.map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.85rem', padding: '0.55rem 0.75rem', borderRadius: '10px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Random Pick from filtered bank:</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    value={randomCount}
+                    onChange={(e) => setRandomCount(e.target.value)}
+                    className="form-control"
+                    style={{ width: '64px', padding: '0.3rem 0.45rem', fontSize: '0.8rem', textAlign: 'center' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handlePickRandomQuestions}
+                    className="btn btn-primary"
+                    style={{ padding: '0.35rem 0.75rem', fontSize: '0.76rem' }}
+                  >
+                    Pick Random
+                  </button>
+                </div>
               </div>
 
               <div style={{ maxHeight: '460px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
