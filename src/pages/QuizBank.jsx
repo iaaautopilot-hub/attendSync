@@ -14,8 +14,10 @@ import {
   ArrowLeft,
   CheckSquare,
   ListChecks,
-  FileText
+  FileText,
+  ImagePlus
 } from 'lucide-react';
+import { compressQuizImage } from '../utils/imageCompress';
 import {
   getQuizBank,
   addQuizBankQuestion,
@@ -61,6 +63,7 @@ const QuizBank = () => {
     category: 'General',
     department: 'Flight Operation',
     question_text: '',
+    question_image: '',
     question_type: 'multiple_choice',
     allow_multiple: false,
     options: DEFAULT_MCQ_OPTIONS.map(o => ({ ...o })),
@@ -68,6 +71,7 @@ const QuizBank = () => {
     sample_answer: '',
     default_points: 10
   });
+  const [imageMeta, setImageMeta] = useState(null);
 
   const canWrite = hasPermission(currentUser, 'quizzes', 'write');
   const canDelete = hasPermission(currentUser, 'quizzes', 'delete');
@@ -132,10 +136,12 @@ const QuizBank = () => {
 
   const openAddComposer = () => {
     setEditingId(null);
+    setImageMeta(null);
     setForm({
       category: form.category || categories[0] || 'General',
       department: form.department || departments[0]?.name || 'Flight Operation',
       question_text: '',
+      question_image: '',
       question_type: 'multiple_choice',
       allow_multiple: false,
       options: DEFAULT_MCQ_OPTIONS.map(o => ({ ...o })),
@@ -149,6 +155,7 @@ const QuizBank = () => {
 
   const openEditComposer = (q) => {
     setEditingId(q.id);
+    setImageMeta(null);
     const opts = q.question_type === 'multiple_choice'
       ? (q.options && q.options.length > 0 ? q.options : DEFAULT_MCQ_OPTIONS).map(o => ({ ...o }))
       : DEFAULT_MCQ_OPTIONS.map(o => ({ ...o }));
@@ -157,6 +164,7 @@ const QuizBank = () => {
       category: q.category || 'General',
       department: q.department || 'Flight Operation',
       question_text: q.question_text || '',
+      question_image: q.question_image || '',
       question_type: q.question_type || 'multiple_choice',
       allow_multiple: Boolean(q.allow_multiple),
       options: opts,
@@ -166,6 +174,17 @@ const QuizBank = () => {
     });
     setComposerOpen(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleImageSelect = async (file) => {
+    if (!file) return;
+    try {
+      const compressed = await compressQuizImage(file);
+      setForm(prev => ({ ...prev, question_image: compressed.dataUrl }));
+      setImageMeta({ sizeKB: compressed.sizeKB, width: compressed.width, height: compressed.height });
+    } catch (err) {
+      alert(err.message || 'Could not process image.');
+    }
   };
 
   const handleTypeChange = (nextType) => {
@@ -250,9 +269,11 @@ const QuizBank = () => {
       } else {
         showToast('success', editingId ? 'Question updated in Quiz Bank.' : 'New question added to Quiz Bank.');
         if (keepOpen && !editingId) {
+          setImageMeta(null);
           setForm(prev => ({
             ...prev,
             question_text: '',
+            question_image: '',
             options: DEFAULT_MCQ_OPTIONS.map(o => ({ ...o })),
             correct_options: prev.question_type === 'true_false' ? ['True'] : (prev.question_type === 'multiple_choice' ? ['A'] : []),
             sample_answer: ''
@@ -425,11 +446,59 @@ const QuizBank = () => {
                   <textarea
                     required
                     className="form-control"
-                    style={{ minHeight: '122px' }}
+                    style={{ minHeight: '110px' }}
                     value={form.question_text}
                     onChange={(e) => setForm({ ...form, question_text: e.target.value })}
                     placeholder="Enter the question here..."
                   />
+                </div>
+
+                {/* Optional Compressed Diagram / Image Upload */}
+                <div style={{ padding: '0.75rem', borderRadius: '10px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.02)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
+                    <label style={{ margin: 0, fontSize: '0.8rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <ImagePlus size={15} style={{ color: 'var(--aa-red)' }} /> Diagram / Image (Optional)
+                    </label>
+                    <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                      Auto-compressed ≤ 120 KB
+                    </span>
+                  </div>
+
+                  {form.question_image ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                      <img
+                        src={form.question_image}
+                        alt="Question diagram preview"
+                        style={{ maxHeight: '110px', maxWidth: '180px', borderRadius: '8px', border: '1px solid var(--border-color)', background: '#000' }}
+                      />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                        {imageMeta && (
+                          <span style={{ fontSize: '0.75rem', color: '#6EE7B7', fontWeight: 600 }}>
+                            ✓ {imageMeta.sizeKB} KB ({imageMeta.width}×{imageMeta.height})
+                          </span>
+                        )}
+                        <div style={{ display: 'flex', gap: '0.4rem' }}>
+                          <label className="btn btn-outline" style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', cursor: 'pointer' }}>
+                            Replace
+                            <input type="file" accept="image/png,image/jpeg,image/webp" style={{ display: 'none' }} onChange={(e) => handleImageSelect(e.target.files?.[0])} />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => { setForm(prev => ({ ...prev, question_image: '' })); setImageMeta(null); }}
+                            className="btn btn-outline"
+                            style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', color: '#F87171' }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <label className="btn btn-outline" style={{ width: '100%', padding: '0.5rem', fontSize: '0.8rem', cursor: 'pointer', justifyContent: 'center' }}>
+                      <ImagePlus size={15} /> Upload Diagram / Screenshot (PNG, JPG, WebP)
+                      <input type="file" accept="image/png,image/jpeg,image/webp" style={{ display: 'none' }} onChange={(e) => handleImageSelect(e.target.files?.[0])} />
+                    </label>
+                  )}
                 </div>
               </div>
 
@@ -623,6 +692,16 @@ const QuizBank = () => {
                     <div style={{ fontSize: '0.98rem', fontWeight: 600, color: 'var(--aa-white)', marginBottom: '0.6rem', whiteSpace: 'pre-wrap' }}>
                       {q.question_text}
                     </div>
+
+                    {q.question_image && (
+                      <div style={{ marginBottom: '0.65rem' }}>
+                        <img
+                          src={q.question_image}
+                          alt="Question diagram"
+                          style={{ maxHeight: '135px', maxWidth: '260px', borderRadius: '8px', border: '1px solid var(--border-color)', objectFit: 'contain', background: '#000' }}
+                        />
+                      </div>
+                    )}
 
                     {q.question_type !== 'text' ? (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>

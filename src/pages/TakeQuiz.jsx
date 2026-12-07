@@ -46,6 +46,7 @@ const TakeQuiz = () => {
   const [answers, setAnswers] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [latestResult, setLatestResult] = useState(null);
+  const [zoomedImage, setZoomedImage] = useState('');
 
   useEffect(() => {
     const init = async () => {
@@ -299,6 +300,28 @@ const TakeQuiz = () => {
                     {q.question_text}
                   </div>
 
+                  {q.question_image && (
+                    <div style={{ marginBottom: '0.9rem', textAlign: 'center' }}>
+                      <img
+                        src={q.question_image}
+                        alt={`Diagram for Question ${idx + 1}`}
+                        onClick={() => setZoomedImage(q.question_image)}
+                        style={{
+                          maxWidth: '100%',
+                          maxHeight: '320px',
+                          borderRadius: '10px',
+                          border: '1px solid var(--border-color)',
+                          objectFit: 'contain',
+                          background: '#000',
+                          cursor: 'zoom-in'
+                        }}
+                      />
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
+                        Tap diagram to zoom
+                      </div>
+                    </div>
+                  )}
+
                   {q.question_type === 'multiple_choice' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       {q.allow_multiple && (
@@ -484,6 +507,30 @@ const TakeQuiz = () => {
               )}
             </>
           )}
+        </div>
+      )}
+
+      {/* Tap-to-Zoom Lightbox for Cockpit/ND Diagrams */}
+      {zoomedImage && (
+        <div
+          onClick={() => setZoomedImage('')}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.88)',
+            zIndex: 1100,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            cursor: 'zoom-out'
+          }}
+        >
+          <img
+            src={zoomedImage}
+            alt="Zoomed quiz diagram"
+            style={{ maxWidth: '95vw', maxHeight: '90vh', borderRadius: '12px', objectFit: 'contain' }}
+          />
         </div>
       )}
     </div>

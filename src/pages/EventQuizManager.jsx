@@ -160,6 +160,7 @@ const EventQuizManager = () => {
       {
         question_id: bankItem.id,
         question_text: bankItem.question_text,
+        question_image: bankItem.question_image || null,
         question_type: bankItem.question_type,
         allow_multiple: Boolean(bankItem.allow_multiple),
         options: bankItem.options || [],
@@ -188,6 +189,7 @@ const EventQuizManager = () => {
       ...picked.map(bankItem => ({
         question_id: bankItem.id,
         question_text: bankItem.question_text,
+        question_image: bankItem.question_image || null,
         question_type: bankItem.question_type,
         allow_multiple: Boolean(bankItem.allow_multiple),
         options: bankItem.options || [],

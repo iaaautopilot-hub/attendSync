@@ -1677,7 +1677,7 @@ export const getQuizBank = async (forceRefresh = false) => {
 
   const { data, error } = await supabase
     .from('quiz_bank')
-    .select('id, category, department, question_text, question_type, allow_multiple, options, correct_options, sample_answer, default_points, created_by, created_at')
+    .select('id, category, department, question_text, question_image, question_type, allow_multiple, options, correct_options, sample_answer, default_points, created_by, created_at')
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -1697,6 +1697,7 @@ export const addQuizBankQuestion = async (payload, createdBy = null) => {
       category: payload.category?.trim() || 'General',
       department: payload.department || 'Flight Operation',
       question_text: payload.question_text?.trim(),
+      question_image: payload.question_image || null,
       question_type: payload.question_type || 'multiple_choice',
       allow_multiple: Boolean(payload.allow_multiple),
       options: payload.options || [],
@@ -1705,7 +1706,7 @@ export const addQuizBankQuestion = async (payload, createdBy = null) => {
       default_points: Number(payload.default_points) || 10,
       created_by: createdBy
     }])
-    .select('id, category, department, question_text, question_type, allow_multiple, options, correct_options, sample_answer, default_points, created_by, created_at')
+    .select('id, category, department, question_text, question_image, question_type, allow_multiple, options, correct_options, sample_answer, default_points, created_by, created_at')
     .maybeSingle();
 
   if (error) return { data: null, error };
@@ -1720,6 +1721,7 @@ export const updateQuizBankQuestion = async (id, payload) => {
       category: payload.category?.trim() || 'General',
       department: payload.department || 'Flight Operation',
       question_text: payload.question_text?.trim(),
+      question_image: payload.question_image || null,
       question_type: payload.question_type || 'multiple_choice',
       allow_multiple: Boolean(payload.allow_multiple),
       options: payload.options || [],
@@ -1729,7 +1731,7 @@ export const updateQuizBankQuestion = async (id, payload) => {
       updated_at: new Date().toISOString()
     })
     .eq('id', id)
-    .select('id, category, department, question_text, question_type, allow_multiple, options, correct_options, sample_answer, default_points, created_by, created_at')
+    .select('id, category, department, question_text, question_image, question_type, allow_multiple, options, correct_options, sample_answer, default_points, created_by, created_at')
     .maybeSingle();
 
   if (error) return { data: null, error };
@@ -1763,7 +1765,7 @@ export const getEventQuizConfig = async (eventId) => {
 
   const { data: questions, error: qErr } = await supabase
     .from('event_quiz_questions')
-    .select('id, event_quiz_id, question_id, question_order, points, question_text, question_type, allow_multiple, options, correct_options, sample_answer')
+    .select('id, event_quiz_id, question_id, question_order, points, question_text, question_image, question_type, allow_multiple, options, correct_options, sample_answer')
     .eq('event_quiz_id', quiz.id)
     .order('question_order', { ascending: true });
 
@@ -1852,6 +1854,7 @@ export const saveEventQuizConfig = async ({ eventId, config, questions, createdB
       question_order: idx + 1,
       points: Number(q.points ?? q.default_points) || 10,
       question_text: q.question_text,
+      question_image: q.question_image || null,
       question_type: q.question_type,
       allow_multiple: Boolean(q.allow_multiple),
       options: q.options || [],
@@ -1862,7 +1865,7 @@ export const saveEventQuizConfig = async ({ eventId, config, questions, createdB
     const { data: insQ, error: insErr } = await supabase
       .from('event_quiz_questions')
       .insert(rows)
-      .select('id, event_quiz_id, question_id, question_order, points, question_text, question_type, allow_multiple, options, correct_options, sample_answer')
+      .select('id, event_quiz_id, question_id, question_order, points, question_text, question_image, question_type, allow_multiple, options, correct_options, sample_answer')
       .order('question_order', { ascending: true });
 
     if (insErr) {
