@@ -10,13 +10,15 @@ import {
   Search,
   Award,
   Settings2,
-  AlertTriangle
+  AlertTriangle,
+  Trash2
 } from 'lucide-react';
-import { getQuizDashboardData, getCurrentUser } from '../db';
+import { getQuizDashboardData, getCurrentUser, deleteEventQuiz } from '../db';
 import { canAdminAccessDepartment } from '../utils/departmentUtils';
 
 const QuizDashboard = () => {
   const [loading, setLoading] = useState(true);
+  const [currentUser, setCurrentUser] = useState(null);
   const [events, setEvents] = useState([]);
   const [tableMissing, setTableMissing] = useState(false);
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -30,6 +32,7 @@ const QuizDashboard = () => {
         getQuizDashboardData()
       ]);
 
+      setCurrentUser(me);
       setTableMissing(Boolean(res.tableMissing));
 
       const isSysAdmin = me?.multi_roles?.some(r => r.toLowerCase() === 'system administrator');
@@ -55,6 +58,23 @@ const QuizDashboard = () => {
   useEffect(() => {
     loadData();
   }, []);
+
+  const isSuperAdmin = currentUser?.multi_roles?.some(r => r.toLowerCase() === 'system administrator');
+
+  const handleDeleteQuizFromDashboard = async (ev) => {
+    if (!isSuperAdmin || !ev.quiz) return;
+    const confirmed = window.confirm(
+      `Permanently delete the quiz for "${ev.name}"?\n\nThis removes the event quiz and all ${ev.attemptsCount} participant attempt(s). Master Quiz Bank questions remain intact.`
+    );
+    if (!confirmed) return;
+
+    const { error } = await deleteEventQuiz(ev.quiz.id, ev.name);
+    if (error) {
+      alert(`Failed to delete quiz: ${error.message}`);
+    } else {
+      await loadData();
+    }
+  };
 
   const kpis = useMemo(() => {
     let quizEnabled = 0;
@@ -284,6 +304,16 @@ const QuizDashboard = () => {
                           >
                             <Award size={13} /> Certs
                           </Link>
+                          {isSuperAdmin && ev.quiz && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteQuizFromDashboard(ev)}
+                              style={{ padding: '0.35rem 0.55rem', borderRadius: '8px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#DC2626', fontSize: '0.76rem', fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
+                              title="Delete Event Quiz (System Administrator Only)"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

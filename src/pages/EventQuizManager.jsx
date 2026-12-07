@@ -31,7 +31,9 @@ import {
   saveEventQuizConfig,
   getEventQuizAttempts,
   updateEventQuizParticipantOverride,
-  gradeQuizTextAnswers
+  gradeQuizTextAnswers,
+  deleteEventQuiz,
+  deleteParticipantQuizAttempts
 } from '../db';
 import { hasPermission } from '../utils/permissionUtils';
 
@@ -122,6 +124,7 @@ const EventQuizManager = () => {
   }, [eventId]);
 
   const canWrite = hasPermission(currentUser, 'quizzes', 'write');
+  const isSuperAdmin = currentUser?.multi_roles?.some(r => r.toLowerCase() === 'system administrator');
 
   const totalPoints = useMemo(
     () => selectedQuestions.reduce((acc, q) => acc + (Number(q.points ?? q.default_points) || 0), 0),
@@ -344,6 +347,48 @@ const EventQuizManager = () => {
     }
   };
 
+  const handleDeleteEventQuiz = async () => {
+    if (!isSuperAdmin || !savedQuiz) return;
+    const confirmed = window.confirm(
+      `Permanently delete the quiz "${savedQuiz.title}"?\n\nThis will remove its event questions and all ${attempts.length} participant attempt(s). Your master Quiz Bank questions will NOT be affected.`
+    );
+    if (!confirmed) return;
+
+    const { error } = await deleteEventQuiz(savedQuiz.id, event?.name);
+    if (error) {
+      showToast('error', error.message || 'Failed to delete event quiz.');
+    } else {
+      setSavedQuiz(null);
+      setSelectedQuestions([]);
+      setAttempts([]);
+      setQuizConfig({
+        title: `${event?.name || 'Training'} Quiz`,
+        is_required: true,
+        is_active: false,
+        passing_score: 70,
+        max_attempts: 3,
+        shuffle_questions: false
+      });
+      setActiveTab('setup');
+      showToast('success', 'Event quiz and all its attempts have been permanently deleted.');
+    }
+  };
+
+  const handleResetParticipantAttempts = async (staffId, name) => {
+    if (!isSuperAdmin || !savedQuiz) return;
+    if (!window.confirm(`Delete all quiz attempts for ${name} (${staffId}) so they can start fresh?`)) {
+      return;
+    }
+
+    const { error } = await deleteParticipantQuizAttempts(savedQuiz.id, staffId);
+    if (error) {
+      showToast('error', error.message || 'Failed to reset participant attempts.');
+    } else {
+      setAttempts(prev => prev.filter(a => a.staff_id !== staffId));
+      showToast('success', `Cleared all quiz attempts for ${name}.`);
+    }
+  };
+
   const quizUrl = `${window.location.origin}/quiz/${eventId}`;
 
   if (loading) {
@@ -398,6 +443,17 @@ const EventQuizManager = () => {
           {savedQuiz && (
             <button onClick={() => setQrModalOpen(true)} className="btn btn-outline" style={{ padding: '0.55rem 0.9rem', fontSize: '0.84rem' }}>
               <QrCode size={15} /> Quiz QR / Link
+            </button>
+          )}
+          {isSuperAdmin && savedQuiz && (
+            <button
+              type="button"
+              onClick={handleDeleteEventQuiz}
+              className="btn btn-outline"
+              style={{ padding: '0.55rem 0.9rem', fontSize: '0.84rem', borderColor: 'rgba(239, 68, 68, 0.45)', color: '#F87171' }}
+              title="Delete this Event Quiz (System Administrator Only)"
+            >
+              <Trash2 size={15} /> Delete Quiz
             </button>
           )}
           <Link to={`/certificates/${event.id}`} className="btn btn-primary" style={{ padding: '0.55rem 0.95rem', fontSize: '0.84rem' }}>
@@ -719,6 +775,16 @@ const EventQuizManager = () => {
                                 style={{ padding: '0.32rem 0.6rem', borderRadius: '8px', border: '1px solid #6366F1', background: isBypassed ? '#4338CA' : '#EEF2FF', color: isBypassed ? '#FFFFFF' : '#4338CA', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
                               >
                                 {isBypassed ? 'Remove Bypass' : 'Bypass'}
+                              </button>
+                            )}
+                            {isSuperAdmin && savedQuiz && pAtts.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleResetParticipantAttempts(p.staffId, p.name)}
+                                style={{ padding: '0.32rem 0.55rem', borderRadius: '8px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#DC2626', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                title="Reset all quiz attempts for this participant (System Administrator Only)"
+                              >
+                                <Trash2 size={12} /> Reset
                               </button>
                             )}
                           </div>

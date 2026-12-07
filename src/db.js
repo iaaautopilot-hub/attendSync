@@ -1900,6 +1900,45 @@ export const updateEventQuizParticipantOverride = async (eventQuizId, currentOve
   return { data, error };
 };
 
+export const deleteEventQuiz = async (eventQuizId, eventName = '') => {
+  if (!eventQuizId) return { error: { message: 'Missing event quiz ID.' } };
+
+  const { error } = await supabase
+    .from('event_quizzes')
+    .delete()
+    .eq('id', eventQuizId);
+
+  if (!error) {
+    logSystemEvent({
+      level: 'WARN',
+      action: 'EVENT_QUIZ_DELETED',
+      details: `System Administrator deleted event quiz ${eventQuizId}${eventName ? ` (${eventName})` : ''}`
+    });
+  }
+
+  return { error };
+};
+
+export const deleteParticipantQuizAttempts = async (eventQuizId, staffId) => {
+  if (!eventQuizId || !staffId) return { error: { message: 'Missing quiz or staff ID.' } };
+
+  const { error } = await supabase
+    .from('quiz_attempts')
+    .delete()
+    .eq('event_quiz_id', eventQuizId)
+    .eq('staff_id', staffId);
+
+  if (!error) {
+    logSystemEvent({
+      level: 'WARN',
+      action: 'QUIZ_ATTEMPTS_RESET',
+      details: `System Administrator reset quiz attempts for staff ${staffId} on quiz ${eventQuizId}`
+    });
+  }
+
+  return { error };
+};
+
 export const getEventQuizAttempts = async (eventQuizId, includeAnswers = false) => {
   if (!eventQuizId) return { data: [], error: null };
 
