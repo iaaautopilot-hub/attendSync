@@ -16,7 +16,10 @@ import {
   Sparkles,
   FileCheck2,
   Users,
-  ShieldCheck
+  ShieldCheck,
+  BookOpen,
+  Plus,
+  Trash2
 } from 'lucide-react';
 import {
   getEvent,
@@ -29,7 +32,11 @@ import {
   issueCertificatesBatch,
   formatCertificateNumber,
   DEFAULT_CERTIFICATE_SETTINGS,
-  getEventQuizGateForCertificates
+  getEventQuizGateForCertificates,
+  getSyllabusBank,
+  addSyllabusBankItem,
+  updateSyllabusBankItem,
+  deleteSyllabusBankItem
 } from '../db';
 import { parseEventTime } from '../utils/timeUtils';
 import { hasPermission } from '../utils/permissionUtils';
@@ -72,6 +79,14 @@ const CertificateGenerator = () => {
   const [nextSeq, setNextSeq] = useState(1);
   const [quizGate, setQuizGate] = useState({ quiz: null, attemptsByStaff: {} });
 
+  // Syllabus Bank state
+  const [syllabusBank, setSyllabusBank] = useState([]);
+  const [selectedSyllabusId, setSelectedSyllabusId] = useState('');
+  const [saveBankOpen, setSaveBankOpen] = useState(false);
+  const [newSyllabusTitle, setNewSyllabusTitle] = useState('');
+  const [savingSyllabus, setSavingSyllabus] = useState(false);
+  const [manageBankOpen, setManageBankOpen] = useState(false);
+
   // Certificate content form state
   const [trainingTitle, setTrainingTitle] = useState('');
   const [trainingStatus, setTrainingStatus] = useState('Initial');
@@ -104,13 +119,14 @@ const CertificateGenerator = () => {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [ev, parts, user, settingsRes, certsRes, gateRes] = await Promise.all([
+      const [ev, parts, user, settingsRes, certsRes, gateRes, syllabusRes] = await Promise.all([
         getEvent(eventId),
         getParticipants(eventId),
         getCurrentUser(),
         getCertificateSettings(),
         getCertificatesByEvent(eventId),
-        getEventQuizGateForCertificates(eventId)
+        getEventQuizGateForCertificates(eventId),
+        getSyllabusBank(false)
       ]);
 
       setEvent(ev);
@@ -120,6 +136,7 @@ const CertificateGenerator = () => {
       setIssuedCerts(certsRes.data || []);
       setDbTableMissing(Boolean(settingsRes.tableMissing || certsRes.tableMissing));
       setQuizGate({ quiz: gateRes.quiz || null, attemptsByStaff: gateRes.attemptsByStaff || {} });
+      setSyllabusBank(syllabusRes.data || []);
 
       if (ev) {
         const parsedTime = parseEventTime(ev.time, ev.raw_remarks || ev.remarks || '');
@@ -273,6 +290,89 @@ const CertificateGenerator = () => {
 
   const setParticipantEval = (staffId, status) => {
     setEvalStatuses(prev => ({ ...prev, [staffId]: status }));
+  };
+
+  // --- Syllabus Bank Handlers ---
+  const handleSelectSyllabusFromBank = (bankId) => {
+    setSelectedSyllabusId(bankId);
+    if (!bankId) return;
+    const found = syllabusBank.find(s => s.id === bankId);
+    if (found) {
+      setSyllabusContent(found.syllabus_content || '');
+      if (found.default_hours && (!durationHours || Number(durationHours) === 0)) {
+        setDurationHours(String(found.default_hours));
+      }
+      setStatusMessage({ type: 'success', text: `Loaded syllabus "${found.title}" from Syllabus Bank.` });
+    }
+  };
+
+  const handleSaveToSyllabusBank = async () => {
+    const cleanTitle = (newSyllabusTitle || trainingTitle || '').trim();
+    if (!cleanTitle) {
+      alert('Please enter a title for this syllabus.');
+      return;
+    }
+    if (!syllabusContent.trim()) {
+      alert('Syllabus content cannot be empty.');
+      return;
+    }
+
+    setSavingSyllabus(true);
+    try {
+      const existing = syllabusBank.find(s => s.title.toLowerCase() === cleanTitle.toLowerCase());
+      const res = existing
+        ? await updateSyllabusBankItem(existing.id, {
+            title: cleanTitle,
+            department: event?.department || 'Flight Operation',
+            training_type: trainingStatus || 'Initial',
+            default_hours: durationHours,
+            syllabus_content: syllabusContent
+          })
+        : await addSyllabusBankItem(
+            {
+              title: cleanTitle,
+              department: event?.department || 'Flight Operation',
+              training_type: trainingStatus || 'Initial',
+              default_hours: durationHours,
+              syllabus_content: syllabusContent
+            },
+            currentUser?.staff_id || currentUser?.name || null
+          );
+
+      if (res.error) {
+        setStatusMessage({
+          type: 'error',
+          text: `Could not save to Syllabus Bank (${res.error.message}). Make sure 07_syllabus_bank.sql has been run.`
+        });
+      } else {
+        const refreshed = await getSyllabusBank(true);
+        setSyllabusBank(refreshed.data || []);
+        if (res.data?.id) setSelectedSyllabusId(res.data.id);
+        setSaveBankOpen(false);
+        setNewSyllabusTitle('');
+        setStatusMessage({
+          type: 'success',
+          text: existing
+            ? `Updated "${cleanTitle}" in Syllabus Bank.`
+            : `Saved "${cleanTitle}" to Syllabus Bank for future trainings.`
+        });
+      }
+    } finally {
+      setSavingSyllabus(false);
+    }
+  };
+
+  const handleDeleteSyllabusBankItem = async (item) => {
+    if (!window.confirm(`Delete syllabus "${item.title}" from the Syllabus Bank?`)) return;
+    const { error } = await deleteSyllabusBankItem(item.id);
+    if (error) {
+      setStatusMessage({ type: 'error', text: error.message || 'Failed to delete syllabus.' });
+    } else {
+      const refreshed = await getSyllabusBank(true);
+      setSyllabusBank(refreshed.data || []);
+      if (selectedSyllabusId === item.id) setSelectedSyllabusId('');
+      setStatusMessage({ type: 'success', text: `Deleted "${item.title}" from Syllabus Bank.` });
+    }
   };
 
   const buildPdfItem = (participant, certificateNo) => ({
@@ -777,14 +877,174 @@ const CertificateGenerator = () => {
               </div>
             </div>
 
-            <div>
-              <label className="form-label">Syllabus / Subject Breakdown (Printed on Page 2)</label>
+            {/* Syllabus Bank Selector & Editor */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <label className="form-label" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <BookOpen size={15} style={{ color: 'var(--aa-red)' }} />
+                  Syllabus / Subject Breakdown (Printed on Page 2)
+                </label>
+
+                {canWriteCertificates && (
+                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewSyllabusTitle(trainingTitle || '');
+                        setSaveBankOpen(prev => !prev);
+                      }}
+                      className="btn btn-outline"
+                      style={{ padding: '0.3rem 0.65rem', fontSize: '0.76rem', borderColor: 'rgba(16,185,129,0.45)', color: '#6EE7B7' }}
+                    >
+                      <Plus size={13} /> Save to Syllabus Bank
+                    </button>
+                    {syllabusBank.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setManageBankOpen(prev => !prev)}
+                        className="btn btn-outline"
+                        style={{ padding: '0.3rem 0.65rem', fontSize: '0.76rem' }}
+                      >
+                        {manageBankOpen ? 'Hide Bank' : `Manage Bank (${syllabusBank.length})`}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Dropdown to pick from Syllabus Bank */}
+              <select
+                className="form-control"
+                value={selectedSyllabusId}
+                onChange={(e) => handleSelectSyllabusFromBank(e.target.value)}
+                style={{ fontSize: '0.88rem' }}
+              >
+                <option value="">-- Select from Syllabus Bank (or input custom syllabus below) --</option>
+                {syllabusBank.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                    {item.default_hours ? ` (${item.default_hours} hrs)` : ''} — {item.department}
+                  </option>
+                ))}
+              </select>
+
+              {/* Inline Save to Syllabus Bank Bar */}
+              {saveBankOpen && canWriteCertificates && (
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '0.5rem',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    padding: '0.7rem 0.85rem',
+                    borderRadius: '10px',
+                    background: 'rgba(16, 185, 129, 0.08)',
+                    border: '1px solid rgba(16, 185, 129, 0.3)'
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="form-control"
+                    style={{ flex: '1 1 220px', fontSize: '0.86rem' }}
+                    value={newSyllabusTitle}
+                    onChange={(e) => setNewSyllabusTitle(e.target.value)}
+                    placeholder="Enter syllabus template name (e.g. A320 Recurrent Ground)..."
+                  />
+                  <button
+                    type="button"
+                    disabled={savingSyllabus}
+                    onClick={handleSaveToSyllabusBank}
+                    className="btn btn-primary"
+                    style={{ padding: '0.45rem 0.9rem', fontSize: '0.82rem' }}
+                  >
+                    <Save size={14} /> {savingSyllabus ? 'Saving...' : 'Save Template'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSaveBankOpen(false)}
+                    className="btn btn-outline"
+                    style={{ padding: '0.45rem 0.7rem', fontSize: '0.82rem' }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {/* Inline Manage Syllabus Bank Panel */}
+              {manageBankOpen && (
+                <div
+                  style={{
+                    padding: '0.85rem',
+                    borderRadius: '10px',
+                    background: 'rgba(255,255,255,0.03)',
+                    border: '1px solid var(--border-color)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.5rem',
+                    maxHeight: '240px',
+                    overflowY: 'auto'
+                  }}
+                >
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>
+                    Saved Syllabus Templates ({syllabusBank.length})
+                  </div>
+                  {syllabusBank.map(item => (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '0.6rem',
+                        padding: '0.55rem 0.75rem',
+                        borderRadius: '8px',
+                        background: selectedSyllabusId === item.id ? 'rgba(226,22,41,0.12)' : 'rgba(0,0,0,0.2)',
+                        border: '1px solid var(--border-color)'
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--aa-white)' }}>
+                          {item.title}
+                        </div>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {item.department}{item.default_hours ? ` • ${item.default_hours} hrs` : ''} • {item.syllabus_content}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.35rem' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSyllabusFromBank(item.id)}
+                          className="btn btn-outline"
+                          style={{ padding: '0.28rem 0.55rem', fontSize: '0.74rem' }}
+                        >
+                          Use
+                        </button>
+                        {canWriteCertificates && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSyllabusBankItem(item)}
+                            className="btn btn-outline"
+                            style={{ padding: '0.28rem 0.45rem', color: '#F87171', border: 'none' }}
+                            title="Delete from Syllabus Bank"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <textarea
                 className="form-control"
                 style={{ minHeight: '115px', lineHeight: 1.5 }}
                 value={syllabusContent}
-                onChange={(e) => setSyllabusContent(e.target.value)}
-                placeholder="Enter syllabus subjects or modules covered during this training..."
+                onChange={(e) => {
+                  setSyllabusContent(e.target.value);
+                  if (selectedSyllabusId) setSelectedSyllabusId('');
+                }}
+                placeholder="Select a saved syllabus above or type custom subjects/modules covered during this training..."
               />
             </div>
           </div>

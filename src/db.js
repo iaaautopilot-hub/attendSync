@@ -2217,3 +2217,90 @@ export const getQuizDashboardData = async () => {
   };
 };
 
+// --- SYLLABUS BANK (EGRESS-OPTIMIZED WITH CLIENT CACHE) ---
+
+let cachedSyllabusBank = null;
+let lastSyllabusBankFetch = 0;
+const SYLLABUS_BANK_CACHE_TTL = 120000; // 2 minutes
+
+export const invalidateSyllabusBankCache = () => {
+  cachedSyllabusBank = null;
+  lastSyllabusBankFetch = 0;
+};
+
+export const getSyllabusBank = async (forceRefresh = false) => {
+  const now = Date.now();
+  if (!forceRefresh && cachedSyllabusBank && (now - lastSyllabusBankFetch) < SYLLABUS_BANK_CACHE_TTL) {
+    return { data: cachedSyllabusBank, tableMissing: false, error: null };
+  }
+
+  const { data, error } = await supabase
+    .from('syllabus_bank')
+    .select('id, title, department, training_type, default_hours, syllabus_content, created_by, updated_at')
+    .order('title', { ascending: true });
+
+  if (error) {
+    console.warn('Error fetching syllabus_bank:', error.message);
+    return { data: cachedSyllabusBank || [], tableMissing: true, error };
+  }
+
+  cachedSyllabusBank = data || [];
+  lastSyllabusBankFetch = now;
+  return { data: cachedSyllabusBank, tableMissing: false, error: null };
+};
+
+export const addSyllabusBankItem = async (payload, createdBy = null) => {
+  const cleanTitle = payload.title?.trim();
+  const cleanContent = payload.syllabus_content?.trim();
+  if (!cleanTitle || !cleanContent) {
+    return { data: null, error: { message: 'Syllabus title and content are required.' } };
+  }
+
+  const { data, error } = await supabase
+    .from('syllabus_bank')
+    .insert([{
+      title: cleanTitle,
+      department: payload.department || 'Flight Operation',
+      training_type: payload.training_type || 'Initial',
+      default_hours: payload.default_hours !== '' && payload.default_hours !== null && payload.default_hours !== undefined
+        ? Number(payload.default_hours)
+        : null,
+      syllabus_content: cleanContent,
+      created_by: createdBy
+    }])
+    .select('id, title, department, training_type, default_hours, syllabus_content, created_by, updated_at')
+    .maybeSingle();
+
+  if (error) return { data: null, error };
+  invalidateSyllabusBankCache();
+  return { data, error: null };
+};
+
+export const updateSyllabusBankItem = async (id, payload) => {
+  const { data, error } = await supabase
+    .from('syllabus_bank')
+    .update({
+      title: payload.title?.trim(),
+      department: payload.department || 'Flight Operation',
+      training_type: payload.training_type || 'Initial',
+      default_hours: payload.default_hours !== '' && payload.default_hours !== null && payload.default_hours !== undefined
+        ? Number(payload.default_hours)
+        : null,
+      syllabus_content: payload.syllabus_content?.trim(),
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', id)
+    .select('id, title, department, training_type, default_hours, syllabus_content, created_by, updated_at')
+    .maybeSingle();
+
+  if (error) return { data: null, error };
+  invalidateSyllabusBankCache();
+  return { data, error: null };
+};
+
+export const deleteSyllabusBankItem = async (id) => {
+  const { error } = await supabase.from('syllabus_bank').delete().eq('id', id);
+  if (!error) invalidateSyllabusBankCache();
+  return { error };
+};
+
